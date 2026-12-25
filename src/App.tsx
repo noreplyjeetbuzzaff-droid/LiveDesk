@@ -828,7 +828,7 @@ export default function App() {
             অ্যাডমিন অনুমতি নেই
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            আপনি <span className="font-mono text-xs">{user.email}</span> অ্যাকাউন্ট দিয়ে সাইন ইন করেছেন, তবে এই ড্যাশবোর্ডে অ্যাডমিন অনুমতি দেওয়া হয়নি।
+            আপনি <span className="font-mono text-xs">{user.email}</span> অ্যাকাউন্ট দিয়ে সাইন ইন করেছেন, তবে অ্যাডমিন প্যানেলে প্রবেশের জন্য <span className="font-mono text-xs text-slate-900 dark:text-slate-100">noreply.jeetbuzzaff@gmail.com</span> দিয়ে লগইন করুন।
           </p>
           <button
             type="button"

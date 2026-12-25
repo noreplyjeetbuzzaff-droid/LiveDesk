@@ -22,7 +22,10 @@ export const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
 provider.addScope(SHEETS_SCOPE);
-provider.setCustomParameters({ prompt: 'select_account' });
+provider.setCustomParameters({
+  prompt: 'select_account',
+  login_hint: PRIMARY_ADMIN_EMAIL,
+});
 
 // Strict in-memory token cache (never stored in localStorage / sessionStorage)
 let isSigningIn = false;

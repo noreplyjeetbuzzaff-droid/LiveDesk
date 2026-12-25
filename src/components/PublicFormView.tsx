@@ -29,6 +29,7 @@ import type {
   SubmissionFieldValue,
 } from '../types/form';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { Upgrading3DScene } from './Upgrading3DScene';
 
 interface PublicFormViewProps {
   slug: string;
@@ -329,12 +330,12 @@ export function PublicFormView({
               <GoogleSignInButton onClick={onSignIn} label="Google দিয়ে সাইন ইন করুন" />
             </div>
           ) : !form || reason === 'not_found' || reason === 'inactive' ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
-              <div className="w-12 h-12 rounded-full bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center mx-auto">
-                <RefreshCw className="w-5 h-5" />
+            <div className="flex flex-col items-center text-center space-y-2 py-4">
+              <div className="w-full max-w-lg h-[280px] sm:h-[320px]">
+                <Upgrading3DScene darkMode={darkMode} />
               </div>
-              <div className="space-y-1.5">
-                <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+              <div className="space-y-1.5 max-w-md">
+                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
                   System Upgrading
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-400">

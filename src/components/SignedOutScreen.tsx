@@ -120,6 +120,12 @@ export function SignedOutScreen({
               />
 
               <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                <p>
+                  • অনুমোদিত অ্যাডমিন:{' '}
+                  <span className="font-mono text-slate-700 dark:text-slate-300">
+                    noreply.jeetbuzzaff@gmail.com
+                  </span>
+                </p>
                 <p>• পাবলিক ফর্ম লিংক (<span className="font-mono">/form/CODE</span>) লগইন ছাড়াই ভিজিটররা পূরণ করতে পারবেন।</p>
                 <p>• Google Sheets অ্যাক্সেস টোকেন শুধুমাত্র বর্তমান সেশনে মেমোরিতে নিরাপদে রাখা হয়।</p>
               </div>
