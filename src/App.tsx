@@ -1,0 +1,1152 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  FileSpreadsheet,
+  FileText,
+  LayoutDashboard,
+  LayoutTemplate,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  RefreshCw,
+  Settings,
+  ShoppingBag,
+  Sun,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { FormBuilderView } from './components/FormBuilderView';
+import { FormsListView } from './components/FormsListView';
+import { OrdersView } from './components/OrdersView';
+import { OverviewView } from './components/OverviewView';
+import { PublicFormView } from './components/PublicFormView';
+import { PublicPortalView } from './components/PublicPortalView';
+import { SettingsView } from './components/SettingsView';
+import { ShareModal } from './components/ShareModal';
+import { SheetsManagerView } from './components/SheetsManagerView';
+import { SignedOutScreen } from './components/SignedOutScreen';
+import { TemplatesView } from './components/TemplatesView';
+import {
+  addFormWorksheet,
+  createFormSpreadsheet,
+  fetchSpreadsheetMetadata,
+  syncSheetHeaders,
+  syncSubmissionsBatchToSheet,
+  updateSheetRowStatus,
+} from './lib/api';
+import {
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  isPrimaryAdmin,
+  logout,
+  testConnection,
+} from './lib/firebase';
+import {
+  createOrSaveForm,
+  deleteExistingForm,
+  deleteOrder,
+  duplicateExistingForm,
+  ensureAdminRecord,
+  fetchAllForms,
+  fetchAllOrdersAcrossForms,
+  fetchAppSettings,
+  markSubmissionsSynced,
+  saveAppSettings,
+  toggleFormFlags,
+  updateFormSheetConfig,
+  updateOrderData,
+  updateOrderStatus,
+} from './lib/firestoreService';
+import type { FormTemplate } from './lib/templates';
+import { generateSafeSlug } from './lib/validation';
+import type {
+  AdminNavSection,
+  AppSettings,
+  DynamicForm,
+  FormSubmission,
+  SubmissionStatus,
+} from './types/form';
+
+function parsePublicSlugFromLocation(): string | null {
+  const pathMatch = window.location.pathname.match(/^\/form\/([a-zA-Z0-9_\-]+)\/?$/);
+  if (pathMatch) return pathMatch[1];
+  const params = new URLSearchParams(window.location.search);
+  const qForm = params.get('form');
+  if (qForm && /^[a-zA-Z0-9_\-]+$/.test(qForm)) return qForm;
+  return null;
+}
+
+function isAdminRouteFromLocation(): boolean {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  return path === '/admin24' || path.endsWith('/admin24');
+}
+
+const NAV_ITEMS: Array<{
+  id: AdminNavSection;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { id: 'overview', label: 'ওভারভিউ', icon: LayoutDashboard },
+  { id: 'forms', label: 'সকল ফর্ম', icon: FileText },
+  { id: 'orders', label: 'অর্ডার সমূহ', icon: ShoppingBag },
+  { id: 'templates', label: 'টেমপ্লেট', icon: LayoutTemplate },
+  { id: 'sheets', label: 'Google Sheets', icon: FileSpreadsheet },
+  { id: 'settings', label: 'সেটিংস', icon: Settings },
+];
+
+export default function App() {
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('formflow_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const [publicSlug, setPublicSlug] = useState<string | null>(() => parsePublicSlugFromLocation());
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isAdminRouteFromLocation());
+
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [user, setUser] = useState<User | null>(null);
+  const [hasGoogleToken, setHasGoogleToken] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const [nav, setNav] = useState<AdminNavSection>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [forms, setForms] = useState<DynamicForm[]>([]);
+  const [orders, setOrders] = useState<FormSubmission[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [savingForm, setSavingForm] = useState(false);
+  const [syncingSheets, setSyncingSheets] = useState(false);
+
+  const [builderForm, setBuilderForm] = useState<{ form: DynamicForm; isNew: boolean; prevSlug?: string } | null>(null);
+  const [ordersInitialForm, setOrdersInitialForm] = useState<string>('all');
+  const [shareForm, setShareForm] = useState<DynamicForm | null>(null);
+
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' | 'info' } | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    description: string;
+    confirmLabel: string;
+    destructive: boolean;
+    loading: boolean;
+    action: () => Promise<void>;
+  } | null>(null);
+
+  const notify = useCallback(
+    (message: string, tone: 'success' | 'error' | 'info' = 'info') => {
+      setToast({ message, tone });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Sync Tailwind v4 `.dark` class
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) root.classList.add('dark');
+    else root.classList.remove('dark');
+    try {
+      localStorage.setItem('formflow_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+
+  // Sync browser navigation
+  useEffect(() => {
+    const onPopState = () => {
+      setPublicSlug(parsePublicSlugFromLocation());
+      setIsAdminRoute(isAdminRouteFromLocation());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateToPublicForm = (slug: string) => {
+    window.history.pushState({}, '', `/form/${slug}`);
+    setPublicSlug(slug);
+    setIsAdminRoute(false);
+  };
+
+  // Boot Firestore connectivity check
+  useEffect(() => {
+    testConnection();
+  }, []);
+
+  const loadWorkspaceData = useCallback(async () => {
+    setDataLoading(true);
+    try {
+      const [loadedForms, loadedSettings] = await Promise.all([
+        fetchAllForms(100),
+        fetchAppSettings().catch(() => null),
+      ]);
+      setForms(loadedForms);
+      setSettings(loadedSettings);
+      if (loadedForms.length > 0) {
+        const loadedOrders = await fetchAllOrdersAcrossForms(loadedForms, 80);
+        setOrders(loadedOrders);
+      } else {
+        setOrders([]);
+      }
+    } catch (err: any) {
+      notify('ডাটা লোড করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+      console.error(err);
+    } finally {
+      setDataLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(async (signedInUser, token) => {
+      setUser(signedInUser);
+      setHasGoogleToken(Boolean(token));
+      if (!signedInUser) {
+        setIsAdminUser(false);
+        setForms([]);
+        setOrders([]);
+        setSettings(null);
+        setIsCheckingAuth(false);
+        return;
+      }
+
+      if (!isAdminRouteFromLocation()) {
+        setIsAdminUser(isPrimaryAdmin(signedInUser));
+        setIsCheckingAuth(false);
+        return;
+      }
+
+      if (isPrimaryAdmin(signedInUser)) {
+        setIsAdminUser(true);
+        setIsCheckingAuth(false);
+        await ensureAdminRecord({
+          uid: signedInUser.uid,
+          email: signedInUser.email,
+          displayName: signedInUser.displayName,
+        }).catch(() => false);
+        loadWorkspaceData();
+      } else {
+        const allowed = await ensureAdminRecord({
+          uid: signedInUser.uid,
+          email: signedInUser.email,
+          displayName: signedInUser.displayName,
+        }).catch(() => false);
+        setIsAdminUser(allowed);
+        setIsCheckingAuth(false);
+        if (allowed) {
+          loadWorkspaceData();
+        }
+      }
+    });
+    return unsubscribe;
+  }, [loadWorkspaceData]);
+
+  const handleGoogleSignIn = async () => {
+    setIsSigningIn(true);
+    setAuthNotice(null);
+    try {
+      const res = await googleSignIn();
+      setUser(res.user);
+      setHasGoogleToken(Boolean(res.accessToken));
+      if (res.accessToken) {
+        notify('Google অ্যাকাউন্ট ও Sheets সফলভাবে সংযুক্ত হয়েছে।', 'success');
+      }
+    } catch {
+      setAuthNotice('লগইন বাতিল হয়েছে বা পপ-আপ ব্লক করা হয়েছে। অনুগ্রহ করে পপ-আপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    setUser(null);
+    setHasGoogleToken(false);
+    setIsAdminUser(false);
+    setBuilderForm(null);
+    setNav('overview');
+  };
+
+  const orderCountsByForm = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const o of orders) {
+      map[o.formId] = (map[o.formId] || 0) + 1;
+    }
+    return map;
+  }, [orders]);
+
+  // ------------------------------------------------------------------
+  // Form Builder Actions
+  // ------------------------------------------------------------------
+  const startBlankForm = () => {
+    if (!user) return;
+    const id = `form_${Date.now().toString(36)}_${generateSafeSlug(4).toLowerCase()}`;
+    const slug = generateSafeSlug(8);
+    const blank: DynamicForm = {
+      id,
+      slug,
+      name: 'নতুন ফর্ম',
+      title: 'নতুন অনলাইন ফর্ম',
+      description: 'প্রয়োজনীয় তথ্য দিয়ে নিচের ফর্মটি পূরণ করুন।',
+      category: 'সাধারণ',
+      isActive: true,
+      isPublic: true,
+      preventDuplicates: true,
+      ownerId: user.uid,
+      fields: [],
+      design: {
+        primaryColor: '#0F766E',
+        surfaceStyle: 'clean',
+        layoutWidth: 'standard',
+        buttonLabel: 'জমা দিন',
+        bannerSubtitle: 'অনলাইন ফর্ম',
+        successMessage: 'ধন্যবাদ! আপনার তথ্য সফলভাবে সংরক্ষিত হয়েছে।',
+        showProgressBar: false,
+      },
+      uidConfig: {
+        enabled: true,
+        idType: 'order_id',
+        prefix: settings?.defaultUidPrefix || 'ORD',
+        formatPattern: settings?.defaultUidFormat || '{PREFIX}-{YYYY}-{RAND6}',
+        randomLength: 6,
+      },
+      sheetConfig: {
+        connected: false,
+        mode: settings?.defaultSheetMode || 'spreadsheet',
+        spreadsheetId: '',
+        spreadsheetUrl: '',
+        sheetTitle: 'Orders',
+        syncedColumns: [],
+      },
+    };
+    setBuilderForm({ form: blank, isNew: true });
+    setNav('builder');
+  };
+
+  const startFromTemplate = (tpl: FormTemplate) => {
+    if (!user) return;
+    const id = `form_${Date.now().toString(36)}_${generateSafeSlug(4).toLowerCase()}`;
+    const slug = generateSafeSlug(8);
+    const draft: DynamicForm = {
+      id,
+      slug,
+      name: tpl.name,
+      title: tpl.name,
+      description: tpl.description,
+      category: tpl.category,
+      isActive: true,
+      isPublic: true,
+      preventDuplicates: true,
+      ownerId: user.uid,
+      fields: JSON.parse(JSON.stringify(tpl.fields)),
+      design: {
+        primaryColor: tpl.primaryColor,
+        surfaceStyle: 'clean',
+        layoutWidth: 'standard',
+        buttonLabel: tpl.buttonLabel,
+        bannerSubtitle: tpl.bannerSubtitle,
+        successMessage: tpl.successMessage,
+        showProgressBar: false,
+      },
+      uidConfig: { ...tpl.uidConfig },
+      sheetConfig: {
+        connected: false,
+        mode: settings?.defaultSheetMode || 'spreadsheet',
+        spreadsheetId: '',
+        spreadsheetUrl: '',
+        sheetTitle: tpl.name.slice(0, 40),
+        syncedColumns: [],
+      },
+    };
+    setBuilderForm({ form: draft, isNew: true });
+    setNav('builder');
+  };
+
+  const handleSaveForm = async (formToSave: DynamicForm, isNew: boolean) => {
+    setSavingForm(true);
+    try {
+      const saved = await createOrSaveForm(formToSave, isNew, builderForm?.prevSlug);
+      setForms((prev) => {
+        const exists = prev.some((f) => f.id === saved.id);
+        return exists
+          ? prev.map((f) => (f.id === saved.id ? saved : f))
+          : [saved, ...prev];
+      });
+      setBuilderForm({ form: saved, isNew: false, prevSlug: saved.slug });
+
+      // Automatically sync newly added column headers if Sheet is connected & token active
+      if (saved.sheetConfig?.connected && saved.sheetConfig.spreadsheetId && getAccessToken()) {
+        try {
+          const syncRes = await syncSheetHeaders({
+            spreadsheetId: saved.sheetConfig.spreadsheetId,
+            sheetTitle: saved.sheetConfig.sheetTitle || 'Orders',
+            fields: saved.fields,
+          });
+          if (syncRes.addedColumns > 0) {
+            const nextSheetConfig = {
+              ...saved.sheetConfig,
+              syncedColumns: syncRes.headers,
+              lastSyncedAt: new Date().toISOString(),
+            };
+            await updateFormSheetConfig(saved.id, nextSheetConfig);
+            setForms((prev) =>
+              prev.map((f) => (f.id === saved.id ? { ...f, sheetConfig: nextSheetConfig } : f)),
+            );
+            notify(`ফর্ম সংরক্ষিত হয়েছে ও Google Sheets-এ ${syncRes.addedColumns}টি নতুন কলাম যুক্ত হয়েছে!`, 'success');
+            return;
+          }
+        } catch {
+          // Non-fatal if token expired; user can manually sync later
+        }
+      }
+
+      notify(isNew ? 'নতুন ফর্ম সফলভাবে তৈরি হয়েছে!' : 'ফর্ম সফলভাবে আপডেট হয়েছে!', 'success');
+    } catch (err: any) {
+      notify('ফর্ম সংরক্ষণ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+      console.error(err);
+    } finally {
+      setSavingForm(false);
+    }
+  };
+
+  const handleDuplicateForm = async (form: DynamicForm) => {
+    if (!user) return;
+    try {
+      const copy = await duplicateExistingForm(form, user.uid);
+      setForms((prev) => [copy, ...prev]);
+      notify('ফর্ম সফলভাবে ডুপ্লিকেট করা হয়েছে।', 'success');
+    } catch {
+      notify('ফর্ম কপি করা যায়নি।', 'error');
+    }
+  };
+
+  const confirmDeleteForm = (form: DynamicForm) => {
+    setConfirmState({
+      open: true,
+      title: 'ফর্মটি মুছে ফেলবেন?',
+      description: `"${form.name}" ফর্মটি স্থায়ীভাবে মুছে ফেলা হবে। এর পাবলিক লিংক (/form/${form.slug}) আর কাজ করবে না।`,
+      confirmLabel: 'হ্যাঁ, মুছে ফেলুন',
+      destructive: true,
+      loading: false,
+      action: async () => {
+        await deleteExistingForm(form);
+        setForms((prev) => prev.filter((f) => f.id !== form.id));
+        setOrders((prev) => prev.filter((o) => o.formId !== form.id));
+        notify('ফর্মটি মুছে ফেলা হয়েছে।', 'success');
+      },
+    });
+  };
+
+  const handleToggleFormActive = async (form: DynamicForm) => {
+    try {
+      await toggleFormFlags(form, { isActive: !form.isActive });
+      setForms((prev) =>
+        prev.map((f) => (f.id === form.id ? { ...f, isActive: !form.isActive } : f)),
+      );
+      notify(!form.isActive ? 'ফর্মটি সক্রিয় করা হয়েছে।' : 'ফর্মটি নিষ্ক্রিয় করা হয়েছে।', 'success');
+    } catch {
+      notify('স্ট্যাটাস পরিবর্তন করা যায়নি।', 'error');
+    }
+  };
+
+  const handleToggleFormPublic = async (form: DynamicForm) => {
+    try {
+      await toggleFormFlags(form, { isPublic: !form.isPublic });
+      setForms((prev) =>
+        prev.map((f) => (f.id === form.id ? { ...f, isPublic: !form.isPublic } : f)),
+      );
+      notify(
+        !form.isPublic ? 'এখন যে কেউ লগইন ছাড়াই ফর্মটি পূরণ করতে পারবেন।' : 'ফর্মটি প্রাইভেট করা হয়েছে।',
+        'success',
+      );
+    } catch {
+      notify('অ্যাক্সেস পরিবর্তন করা যায়নি।', 'error');
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Order Management Actions
+  // ------------------------------------------------------------------
+  const handleUpdateOrderStatus = async (
+    order: FormSubmission,
+    status: SubmissionStatus,
+    notes?: string,
+  ) => {
+    try {
+      await updateOrderStatus(order.formId, order.id, status, notes);
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id ? { ...o, status, ...(notes !== undefined ? { notes } : {}) } : o,
+        ),
+      );
+      notify('অর্ডারের অবস্থা আপডেট হয়েছে।', 'success');
+
+      // Offer/execute Google Sheet row status sync if already synced & token present
+      const parentForm = forms.find((f) => f.id === order.formId);
+      if (order.sheetSynced && parentForm?.sheetConfig?.connected && getAccessToken()) {
+        try {
+          await updateSheetRowStatus({
+            spreadsheetId: parentForm.sheetConfig.spreadsheetId,
+            sheetTitle: parentForm.sheetConfig.sheetTitle || 'Orders',
+            submissionId: order.id,
+            status,
+          });
+        } catch {
+          // silent non-blocking if row was manually moved
+        }
+      }
+    } catch {
+      notify('স্ট্যাটাস আপডেট করা যায়নি।', 'error');
+    }
+  };
+
+  const handleUpdateOrderData = async (
+    order: FormSubmission,
+    data: Record<string, any>,
+    notes: string,
+    status: SubmissionStatus,
+  ) => {
+    try {
+      await updateOrderData(order.formId, order.id, data, notes, status);
+      setOrders((prev) =>
+        prev.map((o) => (o.id === order.id ? { ...o, data, notes, status } : o)),
+      );
+      notify('অর্ডারের তথ্য সফলভাবে সংরক্ষিত হয়েছে।', 'success');
+    } catch {
+      notify('তথ্য আপডেট করা যায়নি।', 'error');
+    }
+  };
+
+  const confirmDeleteOrder = (order: FormSubmission) => {
+    setConfirmState({
+      open: true,
+      title: 'অর্ডারটি মুছে ফেলবেন?',
+      description: `অর্ডার আইডি "${order.uidValue || order.id}" স্থায়ীভাবে মুছে ফেলা হবে।`,
+      confirmLabel: 'মুছে ফেলুন',
+      destructive: true,
+      loading: false,
+      action: async () => {
+        await deleteOrder(order.formId, order.id);
+        setOrders((prev) => prev.filter((o) => o.id !== order.id));
+        notify('অর্ডারটি মুছে ফেলা হয়েছে।', 'success');
+      },
+    });
+  };
+
+  // ------------------------------------------------------------------
+  // Google Sheets Actions (with explicit confirmation for mutations!)
+  // ------------------------------------------------------------------
+  const handleTokenError = (err: any) => {
+    if (err?.status === 401 || String(err?.message).toLowerCase().includes('401')) {
+      setHasGoogleToken(false);
+      notify('Google সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় সংযুক্ত করুন।', 'error');
+    } else {
+      notify(err?.message || 'Google Sheets অপারেশন ব্যর্থ হয়েছে।', 'error');
+    }
+  };
+
+  const handleCreateDedicatedSheet = async (form: DynamicForm) => {
+    try {
+      const res = await createFormSpreadsheet({
+        title: `ফর্মফ্লো — ${form.name}`,
+        sheetTitle: form.name.slice(0, 40) || 'Orders',
+        fields: form.fields,
+      });
+      const nextConfig: DynamicForm['sheetConfig'] = {
+        connected: true,
+        mode: 'spreadsheet',
+        spreadsheetId: res.spreadsheetId,
+        spreadsheetUrl: res.spreadsheetUrl,
+        sheetTitle: res.sheetTitle,
+        sheetId: res.sheetId,
+        syncedColumns: res.headers,
+        lastSyncedAt: new Date().toISOString(),
+      };
+      await updateFormSheetConfig(form.id, nextConfig);
+      setForms((prev) =>
+        prev.map((f) => (f.id === form.id ? { ...f, sheetConfig: nextConfig } : f)),
+      );
+      notify(`"${form.name}"-এর জন্য নতুন Google Sheet তৈরি ও সংযুক্ত হয়েছে!`, 'success');
+    } catch (err) {
+      handleTokenError(err);
+    }
+  };
+
+  const handleAddWorksheetToMaster = async (form: DynamicForm, masterId: string) => {
+    setConfirmState({
+      open: true,
+      title: 'মাস্টার শিটে নতুন ট্যাব যোগ করবেন?',
+      description: `আপনার সংযুক্ত Google Spreadsheet-এ "${form.name.slice(0, 40)}" নামে একটি নতুন Worksheet ট্যাব তৈরি ও কলাম হেডার সেট করা হবে।`,
+      confirmLabel: 'ট্যাব তৈরি করুন',
+      destructive: false,
+      loading: false,
+      action: async () => {
+        try {
+          const res = await addFormWorksheet({
+            spreadsheetId: masterId,
+            sheetTitle: form.name.slice(0, 40) || 'Orders',
+            fields: form.fields,
+          });
+          const nextConfig: DynamicForm['sheetConfig'] = {
+            connected: true,
+            mode: 'worksheet',
+            spreadsheetId: res.spreadsheetId,
+            spreadsheetUrl: res.spreadsheetUrl,
+            sheetTitle: res.sheetTitle,
+            sheetId: res.sheetId,
+            syncedColumns: res.headers,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          await updateFormSheetConfig(form.id, nextConfig);
+          setForms((prev) =>
+            prev.map((f) => (f.id === form.id ? { ...f, sheetConfig: nextConfig } : f)),
+          );
+          notify(`"${res.sheetTitle}" ট্যাবটি মাস্টার ফাইলে যুক্ত হয়েছে!`, 'success');
+        } catch (err) {
+          handleTokenError(err);
+        }
+      },
+    });
+  };
+
+  const handleSyncHeadersForForm = async (form: DynamicForm) => {
+    setConfirmState({
+      open: true,
+      title: 'Google Sheets কলাম আপডেট করবেন?',
+      description: `"${form.sheetConfig.sheetTitle}" ট্যাবের প্রথম সারিতে নতুন যুক্ত হওয়া ফিল্ডগুলোর কলাম হেডার যোগ করা হবে (আগের ডাটা অক্ষত থাকবে)।`,
+      confirmLabel: 'কলাম আপডেট করুন',
+      destructive: false,
+      loading: false,
+      action: async () => {
+        try {
+          const res = await syncSheetHeaders({
+            spreadsheetId: form.sheetConfig.spreadsheetId,
+            sheetTitle: form.sheetConfig.sheetTitle || 'Orders',
+            fields: form.fields,
+          });
+          const nextConfig = {
+            ...form.sheetConfig,
+            syncedColumns: res.headers,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          await updateFormSheetConfig(form.id, nextConfig);
+          setForms((prev) =>
+            prev.map((f) => (f.id === form.id ? { ...f, sheetConfig: nextConfig } : f)),
+          );
+          notify(
+            res.addedColumns > 0
+              ? `${res.addedColumns}টি নতুন কলাম Google Sheet-এ যুক্ত হয়েছে।`
+              : 'সব কলাম ইতিমধ্যে আপডেট আছে।',
+            'success',
+          );
+        } catch (err) {
+          handleTokenError(err);
+        }
+      },
+    });
+  };
+
+  const handleSyncOrdersForForm = async (form: DynamicForm) => {
+    const formOrders = orders.filter((o) => o.formId === form.id && !o.sheetSynced);
+    if (formOrders.length === 0) {
+      notify('এই ফর্মের সব অর্ডার ইতিমধ্যে Google Sheet-এ সিঙ্ক আছে।', 'info');
+      return;
+    }
+    setConfirmState({
+      open: true,
+      title: `${formOrders.length}টি অর্ডার Google Sheet-এ পাঠাবেন?`,
+      description: `"${form.name}" ফর্মের অসিঙ্কড অর্ডারগুলো "${form.sheetConfig.sheetTitle}" ট্যাবে যোগ করা হবে। ডুপ্লিকেট ID স্বয়ংক্রিয়ভাবে বাদ দেওয়া হবে।`,
+      confirmLabel: 'এখনই সিঙ্ক করুন',
+      destructive: false,
+      loading: false,
+      action: async () => {
+        setSyncingSheets(true);
+        try {
+          const res = await syncSubmissionsBatchToSheet({
+            spreadsheetId: form.sheetConfig.spreadsheetId,
+            sheetTitle: form.sheetConfig.sheetTitle || 'Orders',
+            fields: form.fields,
+            submissions: formOrders,
+          });
+          await markSubmissionsSynced(
+            form.id,
+            res.synced.map((s) => ({ id: s.id, rowNumber: s.rowNumber })),
+          );
+          const syncedSet = new Set(res.synced.map((s) => s.id));
+          setOrders((prev) =>
+            prev.map((o) => (syncedSet.has(o.id) ? { ...o, sheetSynced: true } : o)),
+          );
+          notify(
+            `${res.appendedCount}টি নতুন অর্ডার Google Sheets-এ সিঙ্ক হয়েছে${
+              res.skipped > 0 ? ` (${res.skipped}টি ডুপ্লিকেট এড়ানো হয়েছে)` : ''
+            }।`,
+            'success',
+          );
+        } catch (err) {
+          handleTokenError(err);
+        } finally {
+          setSyncingSheets(false);
+        }
+      },
+    });
+  };
+
+  const handleSyncUnsyncedAll = (onlyFormId?: string) => {
+    const targetForms = forms.filter(
+      (f) =>
+        f.sheetConfig?.connected &&
+        (!onlyFormId || f.id === onlyFormId) &&
+        orders.some((o) => o.formId === f.id && !o.sheetSynced),
+    );
+    if (targetForms.length === 0) {
+      notify('সিঙ্ক করার মতো নতুন কোনো অর্ডার নেই।', 'info');
+      return;
+    }
+    if (!getAccessToken()) {
+      notify('Google Sheets সিঙ্ক করতে পুনরায় Google লগইন করুন।', 'error');
+      setHasGoogleToken(false);
+      return;
+    }
+    handleSyncOrdersForForm(targetForms[0]);
+  };
+
+  const handleSaveMasterSheet = async (spreadsheetId: string) => {
+    if (!user) return;
+    try {
+      const meta = await fetchSpreadsheetMetadata(spreadsheetId);
+      const patch: Partial<AppSettings> = {
+        brandName: settings?.brandName || 'ফর্মফ্লো',
+        defaultSheetMode: 'worksheet',
+        masterSpreadsheetId: meta.spreadsheetId,
+        masterSpreadsheetUrl: meta.spreadsheetUrl,
+        masterSpreadsheetTitle: meta.properties?.title || 'Master Spreadsheet',
+      };
+      await saveAppSettings(patch, user.uid);
+      setSettings((prev) => ({ ...(prev || { brandName: 'ফর্মফ্লো', defaultSheetMode: 'worksheet' }), ...patch }));
+      notify(`মাস্টার Spreadsheet "${meta.properties?.title}" সংযুক্ত হয়েছে!`, 'success');
+    } catch (err) {
+      handleTokenError(err);
+    }
+  };
+
+  const handleSaveSettings = async (patch: Partial<AppSettings>) => {
+    if (!user) return;
+    try {
+      await saveAppSettings({ ...(settings || {}), ...patch }, user.uid);
+      setSettings((prev) => ({
+        ...(prev || { brandName: 'ফর্মফ্লো', defaultSheetMode: 'spreadsheet' }),
+        ...patch,
+      }));
+      notify('সেটিংস সফলভাবে সংরক্ষিত হয়েছে।', 'success');
+    } catch {
+      notify('সেটিংস সংরক্ষণ করা যায়নি।', 'error');
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Public Form Route (Only the form is shown — zero admin links)
+  // ------------------------------------------------------------------
+  if (publicSlug) {
+    return (
+      <PublicFormView
+        slug={publicSlug}
+        currentUser={user}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((v) => !v)}
+        onSignIn={handleGoogleSignIn}
+      />
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // Root Public Portal (Admin panel only opens at /admin24)
+  // ------------------------------------------------------------------
+  if (!isAdminRoute) {
+    return (
+      <PublicPortalView
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((v) => !v)}
+        onOpenFormByCode={navigateToPublicForm}
+      />
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // Auth Loading Gate
+  // ------------------------------------------------------------------
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B1120]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-9 h-9 rounded-full border-2 border-teal-700 border-t-transparent animate-spin" />
+          <p className="text-sm text-slate-600 dark:text-slate-400">লোড হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // Signed-Out Landing / Admin Connect Screen
+  // ------------------------------------------------------------------
+  if (!user) {
+    return (
+      <SignedOutScreen
+        onSignIn={handleGoogleSignIn}
+        isSigningIn={isSigningIn}
+        notice={authNotice}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((v) => !v)}
+      />
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // Non-Admin Access Gate
+  // ------------------------------------------------------------------
+  if (!isAdminUser) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B1120] p-6">
+        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-4">
+          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+            অ্যাডমিন অনুমতি নেই
+          </h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            আপনি <span className="font-mono text-xs">{user.email}</span> অ্যাকাউন্ট দিয়ে সাইন ইন করেছেন, তবে এই ড্যাশবোর্ডে অ্যাডমিন অনুমতি দেওয়া হয়নি।
+          </p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="px-5 py-2.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm font-medium"
+          >
+            লগআউট করুন
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const brandName = settings?.brandName || 'ফর্মফ্লো';
+  const currentBreadcrumb =
+    nav === 'builder'
+      ? builderForm?.isNew
+        ? 'নতুন ফর্ম বিল্ডার'
+        : `এডিট: ${builderForm?.form.name || ''}`
+      : NAV_ITEMS.find((n) => n.id === nav)?.label || 'ড্যাশবোর্ড';
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 fixed inset-y-0 left-0 z-30">
+        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center font-bold text-sm shrink-0">
+            ফ
+          </span>
+          <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white truncate">
+            {brandName}
+          </span>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = nav === item.id || (nav === 'builder' && item.id === 'forms');
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setNav(item.id);
+                  if (item.id !== 'orders') setOrdersInitialForm('all');
+                }}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <div className="min-w-0 px-1">
+            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+              {user.displayName || 'অ্যাডমিন'}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {user.email}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            লগআউট
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-950/50"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-64 max-w-[80vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col z-10">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <span className="text-lg font-bold text-slate-900 dark:text-white">{brandName}</span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 px-3 py-4 space-y-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = nav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setNav(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium ${
+                      active
+                        ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="মেনু খুলুন"
+              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">{brandName}</span>
+              <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">/</span>
+              <span className="font-semibold text-slate-900 dark:text-white truncate">
+                {currentBreadcrumb}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={loadWorkspaceData}
+              disabled={dataLoading}
+              title="ডাটা রিফ্রেশ করুন"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDarkMode((v) => !v)}
+              aria-label="থিম পরিবর্তন"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            {nav !== 'builder' && (
+              <button
+                type="button"
+                onClick={startBlankForm}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium transition-colors whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span className="hidden sm:inline">নতুন ফর্ম</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Active View Content */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          {nav === 'overview' && (
+            <OverviewView
+              forms={forms}
+              orders={orders}
+              loading={dataLoading}
+              onCreateNew={startBlankForm}
+              onOpenTemplates={() => setNav('templates')}
+              onOpenOrders={() => setNav('orders')}
+              onOpenSheets={() => setNav('sheets')}
+              onSelectForm={(f) => {
+                setBuilderForm({ form: f, isNew: false, prevSlug: f.slug });
+                setNav('builder');
+              }}
+            />
+          )}
+
+          {nav === 'forms' && (
+            <FormsListView
+              forms={forms}
+              orderCounts={orderCountsByForm}
+              onCreateNew={startBlankForm}
+              onOpenTemplates={() => setNav('templates')}
+              onEdit={(f) => {
+                setBuilderForm({ form: f, isNew: false, prevSlug: f.slug });
+                setNav('builder');
+              }}
+              onDuplicate={handleDuplicateForm}
+              onDelete={confirmDeleteForm}
+              onToggleActive={handleToggleFormActive}
+              onTogglePublic={handleToggleFormPublic}
+              onShare={(f) => setShareForm(f)}
+              onOpenPublic={navigateToPublicForm}
+              onViewOrders={(fid) => {
+                setOrdersInitialForm(fid);
+                setNav('orders');
+              }}
+              onOpenSheets={() => setNav('sheets')}
+            />
+          )}
+
+          {nav === 'builder' && builderForm && (
+            <FormBuilderView
+              key={builderForm.form.id}
+              initialForm={builderForm.form}
+              isNew={builderForm.isNew}
+              saving={savingForm}
+              onSave={handleSaveForm}
+              onCancel={() => setNav('forms')}
+              onShare={(f) => setShareForm(f)}
+              onNotify={notify}
+            />
+          )}
+
+          {nav === 'orders' && (
+            <OrdersView
+              forms={forms}
+              orders={orders}
+              initialFormFilter={ordersInitialForm}
+              loading={dataLoading}
+              syncingAll={syncingSheets}
+              onUpdateStatus={handleUpdateOrderStatus}
+              onUpdateOrder={handleUpdateOrderData}
+              onDeleteOrder={confirmDeleteOrder}
+              onSyncUnsynced={handleSyncUnsyncedAll}
+            />
+          )}
+
+          {nav === 'templates' && (
+            <TemplatesView
+              onUseTemplate={startFromTemplate}
+              onCreateBlank={startBlankForm}
+            />
+          )}
+
+          {nav === 'sheets' && (
+            <SheetsManagerView
+              forms={forms}
+              orders={orders}
+              settings={settings}
+              hasGoogleToken={hasGoogleToken}
+              onReconnectGoogle={handleGoogleSignIn}
+              onCreateDedicatedSheet={handleCreateDedicatedSheet}
+              onAddWorksheetToMaster={handleAddWorksheetToMaster}
+              onSyncHeaders={handleSyncHeadersForForm}
+              onSyncOrders={handleSyncOrdersForForm}
+              onSaveMasterSheet={handleSaveMasterSheet}
+            />
+          )}
+
+          {nav === 'settings' && (
+            <SettingsView
+              user={user}
+              settings={settings}
+              darkMode={darkMode}
+              onToggleTheme={() => setDarkMode((v) => !v)}
+              onSaveSettings={handleSaveSettings}
+              onLogout={handleLogout}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Share Modal */}
+      <ShareModal
+        form={shareForm}
+        onClose={() => setShareForm(null)}
+        onOpenPublic={navigateToPublicForm}
+      />
+
+      {/* Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(confirmState?.open)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description || ''}
+        confirmLabel={confirmState?.confirmLabel}
+        destructive={confirmState?.destructive}
+        loading={confirmState?.loading}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={async () => {
+          if (!confirmState) return;
+          setConfirmState((prev) => (prev ? { ...prev, loading: true } : null));
+          try {
+            await confirmState.action();
+          } finally {
+            setConfirmState(null);
+          }
+        }}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-lg shadow-lg border text-sm font-medium ${
+            toast.tone === 'success'
+              ? 'bg-emerald-900 text-white border-emerald-700'
+              : toast.tone === 'error'
+              ? 'bg-red-900 text-white border-red-700'
+              : 'bg-slate-900 text-white border-slate-700'
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
+    </div>
+  );
+}

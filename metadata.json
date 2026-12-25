@@ -1,0 +1,6 @@
+{
+  "name": "ফর্মফ্লো — ডাইনামিক ফর্ম বিল্ডার ও অর্ডার ম্যানেজমেন্ট",
+  "description": "সম্পূর্ণ বাংলা ভাষায় ডাইনামিক ফর্ম বিল্ডার, সার্ভার-সাইড ইউনিক আইডি জেনারেটর, পাবলিক শেয়ার লিংক, অর্ডার ম্যানেজমেন্ট এবং Google Sheets ইন্টিগ্রেশন।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

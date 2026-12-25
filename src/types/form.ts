@@ -1,0 +1,184 @@
+export type FieldType =
+  | 'text'
+  | 'number'
+  | 'mobile'
+  | 'email'
+  | 'password'
+  | 'dropdown'
+  | 'radio'
+  | 'checkbox'
+  | 'date'
+  | 'file'
+  | 'image'
+  | 'textarea'
+  | 'auto_id'
+  | 'confirm_id';
+
+export type AutoIdCategory =
+  | 'new_uid'
+  | 'order_id'
+  | 'customer_id'
+  | 'application_id'
+  | 'custom';
+
+export type SubmissionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface FieldValidation {
+  minLength?: number;
+  maxLength?: number;
+  min?: number;
+  max?: number;
+  pattern?: string;
+  patternMessage?: string;
+  allowedFileTypes?: string[];
+  maxFileSizeMB?: number;
+}
+
+export interface FieldDesign {
+  width: 'full' | 'half';
+  helpText?: string;
+  align?: 'left' | 'center';
+}
+
+export interface FormField {
+  id: string;
+  type: FieldType;
+  label: string;
+  placeholder?: string;
+  required: boolean;
+  options?: string[];
+  defaultValue?: string;
+  validation?: FieldValidation;
+  design?: FieldDesign;
+  /** For auto_id fields: custom format config */
+  autoIdCategory?: AutoIdCategory;
+  autoIdPrefix?: string;
+  autoIdFormat?: string;
+  autoIdLength?: number;
+  /** For confirm_id fields: which auto_id field ID it must match */
+  matchFieldId?: string;
+  /** Sheet column header override */
+  sheetColumnName?: string;
+}
+
+export interface FormDesign {
+  primaryColor: string;
+  surfaceStyle: 'clean' | 'bordered' | 'soft';
+  layoutWidth: 'narrow' | 'standard' | 'wide';
+  buttonLabel: string;
+  bannerSubtitle: string;
+  successMessage: string;
+  showProgressBar: boolean;
+}
+
+export interface FormUidConfig {
+  enabled: boolean;
+  idType: AutoIdCategory;
+  prefix: string;
+  formatPattern: string;
+  randomLength: number;
+}
+
+export interface FormSheetConfig {
+  connected: boolean;
+  mode: 'spreadsheet' | 'worksheet';
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  sheetTitle: string;
+  sheetId?: number;
+  syncedColumns: string[];
+  lastSyncedAt?: string;
+}
+
+export interface DynamicForm {
+  id: string;
+  slug: string;
+  name: string;
+  title: string;
+  description?: string;
+  category?: string;
+  isActive: boolean;
+  isPublic: boolean;
+  preventDuplicates?: boolean;
+  ownerId: string;
+  fields: FormField[];
+  design: FormDesign;
+  uidConfig: FormUidConfig;
+  sheetConfig: FormSheetConfig;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface FormSlugDoc {
+  slug: string;
+  formId: string;
+  isActive: boolean;
+  isPublic: boolean;
+  ownerId: string;
+  createdAt?: any;
+}
+
+export interface FileAttachmentMeta {
+  __kind: 'file';
+  name: string;
+  size: number;
+  type: string;
+  previewDataUrl?: string;
+}
+
+export type SubmissionFieldValue =
+  | string
+  | number
+  | boolean
+  | string[]
+  | FileAttachmentMeta
+  | null;
+
+export interface FormSubmission {
+  id: string;
+  formId: string;
+  formTitle: string;
+  formSlug: string;
+  uidValue?: string;
+  uidSignature?: string;
+  status: SubmissionStatus;
+  data: Record<string, SubmissionFieldValue>;
+  fieldLabels?: Record<string, string>;
+  displayDateTime: string;
+  idempotencyKey: string;
+  dedupeHash?: string;
+  sheetSynced: boolean;
+  sheetRowNumber?: number;
+  notes?: string;
+  submittedByUid?: string;
+  submittedAt?: any;
+  updatedAt?: any;
+}
+
+export interface AppSettings {
+  brandName: string;
+  masterSpreadsheetId?: string;
+  masterSpreadsheetUrl?: string;
+  masterSpreadsheetTitle?: string;
+  defaultSheetMode: 'spreadsheet' | 'worksheet';
+  defaultUidPrefix?: string;
+  defaultUidFormat?: string;
+  updatedBy?: string;
+  updatedAt?: any;
+}
+
+export interface GeneratedUidPayload {
+  uid: string;
+  signature: string;
+  issuedAt: number;
+  formatUsed: string;
+}
+
+export type AdminNavSection =
+  | 'overview'
+  | 'forms'
+  | 'builder'
+  | 'orders'
+  | 'sheets'
+  | 'templates'
+  | 'settings';

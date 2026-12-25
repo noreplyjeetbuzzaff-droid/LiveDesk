@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator record for the FormFlow dashboard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "super_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "DynamicForm": {
+      "title": "DynamicForm",
+      "description": "Dynamic form schema, design configuration, unique URL slug, UID settings, and Google Sheets mapping.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "preventDuplicates": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fields": { "type": "array", "description": "Bounded list (max 50) of dynamic form field definitions." },
+        "design": { "type": "object", "description": "Theme customization options (primaryColor, surfaceStyle, layoutWidth, buttonLabel, bannerSubtitle, successMessage)." },
+        "uidConfig": { "type": "object", "description": "Server-side unique ID configuration (enabled, idType, prefix, formatPattern, randomLength)." },
+        "sheetConfig": { "type": "object", "description": "Google Sheets linkage metadata (connected, mode, spreadsheetId, spreadsheetUrl, sheetTitle, sheetId, lastSyncedAt)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "name", "title", "isActive", "isPublic", "ownerId", "fields", "design", "uidConfig", "sheetConfig", "createdAt", "updatedAt"]
+    },
+    "FormSlug": {
+      "title": "FormSlug",
+      "description": "Unique URL slug index mapping a public short code directly to its formId.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "formId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isActive": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "formId", "isActive", "isPublic", "ownerId", "createdAt"]
+    },
+    "FormSubmission": {
+      "title": "FormSubmission",
+      "description": "Individual customer order or form submission stored under its parent form subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "formId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "formTitle": { "type": "string", "maxLength": 180 },
+        "formSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uidValue": { "type": "string", "maxLength": 80 },
+        "uidSignature": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "data": { "type": "object", "description": "Sanitized map of fieldId -> submitted value (max 60 keys)." },
+        "fieldLabels": { "type": "object", "description": "Snapshot map of fieldId -> Bengali label for accurate historical display." },
+        "displayDateTime": { "type": "string", "maxLength": 64 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "dedupeHash": { "type": "string", "maxLength": 128 },
+        "sheetSynced": { "type": "boolean" },
+        "sheetRowNumber": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "formId", "formTitle", "formSlug", "status", "data", "displayDateTime", "idempotencyKey", "sheetSynced", "submittedAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global administrator configuration for Google Sheets master spreadsheet and defaults.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "maxLength": 120 },
+        "masterSpreadsheetId": { "type": "string", "maxLength": 128 },
+        "masterSpreadsheetUrl": { "type": "string", "maxLength": 300 },
+        "masterSpreadsheetTitle": { "type": "string", "maxLength": 160 },
+        "defaultSheetMode": { "type": "string", "enum": ["spreadsheet", "worksheet"] },
+        "defaultUidPrefix": { "type": "string", "maxLength": 20 },
+        "defaultUidFormat": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandName", "defaultSheetMode", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin accounts."
+    },
+    "/forms/{formId}": {
+      "schema": { "$ref": "#/entities/DynamicForm" },
+      "description": "Dynamic form schemas and settings."
+    },
+    "/formSlugs/{slug}": {
+      "schema": { "$ref": "#/entities/FormSlug" },
+      "description": "Short slug to formId lookup table for public URLs."
+    },
+    "/forms/{formId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/FormSubmission" },
+      "description": "PII-protected customer submissions and orders belonging to a form."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Admin-only application preferences and master Google Sheet config."
+    }
+  }
+}

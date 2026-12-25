@@ -1,0 +1,481 @@
+import { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  Search,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { exportOrdersToCsv } from '../lib/csvExport';
+import { formatValueForDisplay, getStatusLabelBn } from '../lib/validation';
+import type { DynamicForm, FormSubmission, SubmissionStatus } from '../types/form';
+
+interface OrdersViewProps {
+  forms: DynamicForm[];
+  orders: FormSubmission[];
+  initialFormFilter?: string;
+  loading: boolean;
+  syncingAll: boolean;
+  onUpdateStatus: (order: FormSubmission, status: SubmissionStatus, notes?: string) => Promise<void>;
+  onUpdateOrder: (
+    order: FormSubmission,
+    data: Record<string, any>,
+    notes: string,
+    status: SubmissionStatus,
+  ) => Promise<void>;
+  onDeleteOrder: (order: FormSubmission) => void;
+  onSyncUnsynced: (formId?: string) => void;
+}
+
+export function OrdersView({
+  forms,
+  orders,
+  initialFormFilter = 'all',
+  loading,
+  syncingAll,
+  onUpdateStatus,
+  onUpdateOrder,
+  onDeleteOrder,
+  onSyncUnsynced,
+}: OrdersViewProps) {
+  const [formFilter, setFormFilter] = useState(initialFormFilter);
+  const [statusFilter, setStatusFilter] = useState<'all' | SubmissionStatus>('all');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedOrder, setSelectedOrder] = useState<FormSubmission | null>(null);
+  const [editMode, setEditMode] = useState(false);
+  const [draftData, setDraftData] = useState<Record<string, any>>({});
+  const [draftNotes, setDraftNotes] = useState('');
+  const [draftStatus, setDraftStatus] = useState<SubmissionStatus>('pending');
+  const [savingDetail, setSavingDetail] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return orders.filter((order) => {
+      if (formFilter !== 'all' && order.formId !== formFilter) return false;
+      if (statusFilter !== 'all' && order.status !== statusFilter) return false;
+      if (!q) return true;
+      const inValues = Object.values(order.data || {}).some((v) =>
+        formatValueForDisplay(v).toLowerCase().includes(q),
+      );
+      return (
+        order.id.toLowerCase().includes(q) ||
+        (order.uidValue || '').toLowerCase().includes(q) ||
+        order.formTitle.toLowerCase().includes(q) ||
+        inValues
+      );
+    });
+  }, [orders, formFilter, statusFilter, searchTerm]);
+
+  const unsyncedCount = useMemo(
+    () =>
+      filtered.filter((o) => {
+        const parent = forms.find((f) => f.id === o.formId);
+        return !o.sheetSynced && parent?.sheetConfig?.connected;
+      }).length,
+    [filtered, forms],
+  );
+
+  const openDetails = (order: FormSubmission) => {
+    setSelectedOrder(order);
+    setDraftData(JSON.parse(JSON.stringify(order.data || {})));
+    setDraftNotes(order.notes || '');
+    setDraftStatus(order.status);
+    setEditMode(false);
+  };
+
+  const handleSaveDetails = async () => {
+    if (!selectedOrder) return;
+    setSavingDetail(true);
+    try {
+      await onUpdateOrder(selectedOrder, draftData, draftNotes, draftStatus);
+      setSelectedOrder((prev) =>
+        prev ? { ...prev, data: draftData, notes: draftNotes, status: draftStatus } : null,
+      );
+      setEditMode(false);
+    } finally {
+      setSavingDetail(false);
+    }
+  };
+
+  const getPrimarySummary = (order: FormSubmission) => {
+    const entries = Object.entries(order.data || {});
+    for (const [, val] of entries) {
+      if (typeof val === 'string' && val.trim() && val !== order.uidValue && !val.startsWith('scrypt:')) {
+        return val.trim();
+      }
+    }
+    return '—';
+  };
+
+  const getMobileSummary = (order: FormSubmission) => {
+    const values = Object.values(order.data || {});
+    for (const v of values) {
+      if (typeof v === 'string' && /^(\+?88)?01[3-9]\d{8}$/.test(v.replace(/[\s\-]/g, ''))) {
+        return v;
+      }
+    }
+    return '—';
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+            অর্ডার ও সাবমিশন ম্যানেজমেন্ট
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            সব অর্ডার দেখুন, সার্চ ও ফিল্টার করুন, অনুমোদন/বাতিল করুন এবং Excel/CSV বা Google Sheets-এ সিঙ্ক করুন।
+          </p>
+        </div>
+
+        <div className="flex items-center flex-wrap gap-2 shrink-0">
+          {unsyncedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onSyncUnsynced(formFilter !== 'all' ? formFilter : undefined)}
+              disabled={syncingAll}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap disabled:opacity-60"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              {syncingAll ? 'সিঙ্ক হচ্ছে...' : `Sheets সিঙ্ক (${unsyncedCount})`}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => exportOrdersToCsv(filtered, forms, `orders-${new Date().toISOString().slice(0, 10)}.csv`)}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium transition-colors whitespace-nowrap disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            Excel / CSV এক্সপোর্ট
+          </button>
+        </div>
+      </div>
+
+      {/* Filters Toolbar */}
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="UID, নাম, মোবাইল বা ইমেইল দিয়ে খুঁজুন..."
+            className="w-full pl-9 pr-4 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
+          />
+        </div>
+
+        <select
+          value={formFilter}
+          onChange={(e) => setFormFilter(e.target.value)}
+          aria-label="ফর্ম নির্বাচন"
+          className="px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-100"
+        >
+          <option value="all">সকল ফর্ম ({orders.length})</option>
+          {forms.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-lg self-start">
+          {(
+            [
+              { id: 'all', label: 'সব' },
+              { id: 'pending', label: 'অপেক্ষমাণ' },
+              { id: 'approved', label: 'অনুমোদিত' },
+              { id: 'rejected', label: 'বাতিল' },
+            ] as const
+          ).map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setStatusFilter(s.id)}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                statusFilter === s.id
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        {loading ? (
+          <div className="p-8 space-y-3 animate-pulse">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-10 bg-slate-100 dark:bg-slate-800 rounded" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
+            কোনো অর্ডার বা সাবমিশন পাওয়া যায়নি।
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <th className="text-left px-5 py-3">UID / Order ID</th>
+                  <th className="text-left px-4 py-3">ফর্ম</th>
+                  <th className="text-left px-4 py-3">নাম / তথ্য</th>
+                  <th className="text-left px-4 py-3">মোবাইল</th>
+                  <th className="text-left px-4 py-3">তারিখ ও সময়</th>
+                  <th className="text-left px-4 py-3">অবস্থা</th>
+                  <th className="text-left px-4 py-3">Sheet</th>
+                  <th className="text-right px-5 py-3">অ্যাকশন</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filtered.map((order) => (
+                  <tr
+                    key={order.id}
+                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <td className="px-5 py-3 font-mono text-xs font-semibold text-teal-700 dark:text-teal-400 whitespace-nowrap">
+                      {order.uidValue || order.id}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-700 dark:text-slate-300 max-w-[160px] truncate">
+                      {order.formTitle}
+                    </td>
+                    <td className="px-4 py-3 text-slate-900 dark:text-slate-100 max-w-[180px] truncate">
+                      {getPrimarySummary(order)}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                      {getMobileSummary(order)}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                      {order.displayDateTime}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-xs font-semibold">
+                      <span
+                        className={
+                          order.status === 'approved'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : order.status === 'rejected'
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                        }
+                      >
+                        {getStatusLabelBn(order.status)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {order.sheetSynced ? 'সিঙ্কড' : 'বাকি'}
+                    </td>
+                    <td className="px-5 py-3 whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1">
+                        {order.status !== 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateStatus(order, 'approved')}
+                            title="অনুমোদন করুন"
+                            className="p-1.5 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        {order.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateStatus(order, 'rejected')}
+                            title="বাতিল করুন"
+                            className="p-1.5 rounded-md text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                          >
+                            <XCircle className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openDetails(order)}
+                          title="বিস্তারিত দেখুন ও এডিট করুন"
+                          className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteOrder(order)}
+                          title="মুছে ফেলুন"
+                          className="p-1.5 rounded-md text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Order Details Modal */}
+      {selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-2xl max-h-[90vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-slate-900 dark:text-white truncate">
+                  অর্ডার বিস্তারিত —{' '}
+                  <span className="font-mono text-teal-700 dark:text-teal-400">
+                    {selectedOrder.uidValue || selectedOrder.id}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  {selectedOrder.formTitle} · {selectedOrder.displayDateTime}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              {/* Status Selector */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-1.5">
+                  {(['pending', 'approved', 'rejected'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => {
+                        setDraftStatus(st);
+                        if (!editMode) {
+                          onUpdateStatus(selectedOrder, st, draftNotes);
+                          setSelectedOrder((prev) => (prev ? { ...prev, status: st } : null));
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                        draftStatus === st
+                          ? st === 'approved'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : st === 'rejected'
+                            ? 'bg-red-600 text-white border-red-600'
+                            : 'bg-amber-500 text-white border-amber-500'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {getStatusLabelBn(st)}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditMode((v) => !v)}
+                  className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                >
+                  {editMode ? 'এডিট বাতিল' : 'তথ্য এডিট করুন'}
+                </button>
+              </div>
+
+              {/* Submitted Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {Object.entries(draftData).map(([fid, val]) => {
+                  const label = selectedOrder.fieldLabels?.[fid] || fid;
+                  const isPasswordHash = typeof val === 'string' && val.startsWith('scrypt:');
+                  const isFile =
+                    val && typeof val === 'object' && !Array.isArray(val) && val.__kind === 'file';
+                  return (
+                    <div
+                      key={fid}
+                      className={isFile ? 'sm:col-span-2' : ''}
+                    >
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">{label}</p>
+                      {isFile ? (
+                        <div className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
+                          {val.previewDataUrl && (
+                            <img
+                              src={val.previewDataUrl}
+                              alt={val.name}
+                              className="w-20 h-20 rounded-md object-cover border border-slate-200 dark:border-slate-700"
+                            />
+                          )}
+                          <div className="text-xs space-y-0.5">
+                            <p className="font-medium text-slate-800 dark:text-slate-100">
+                              {val.name}
+                            </p>
+                            <p className="text-slate-500 tabular-nums">
+                              {Math.max(1, Math.round(val.size / 1024))} KB · {val.type}
+                            </p>
+                          </div>
+                        </div>
+                      ) : isPasswordHash ? (
+                        <p className="text-xs font-mono text-slate-500 italic">
+                          এনক্রিপ্টেড পাসওয়ার্ড (নিরাপত্তার জন্য গোপন রাখা হয়েছে)
+                        </p>
+                      ) : editMode && typeof val !== 'object' ? (
+                        <input
+                          type="text"
+                          value={String(val ?? '')}
+                          onChange={(e) =>
+                            setDraftData((prev) => ({ ...prev, [fid]: e.target.value }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                        />
+                      ) : (
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
+                          {formatValueForDisplay(val)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Admin Notes */}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  অ্যাডমিন নোট
+                </label>
+                <textarea
+                  rows={2}
+                  value={draftNotes}
+                  onChange={(e) => setDraftNotes(e.target.value)}
+                  placeholder="ডেলিভারি বা যাচাই সংক্রান্ত নোট লিখুন..."
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              >
+                বন্ধ করুন
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveDetails}
+                disabled={savingDetail}
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-teal-700 hover:bg-teal-800 text-white disabled:opacity-60"
+              >
+                {savingDetail ? 'সংরক্ষণ হচ্ছে...' : 'পরিবর্তন সংরক্ষণ করুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
