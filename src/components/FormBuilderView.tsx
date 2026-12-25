@@ -232,15 +232,25 @@ export function FormBuilderView({
   };
 
   const handleSaveClick = async () => {
-    if (!form.name.trim()) {
+    const cleanName = form.name.trim();
+    if (!cleanName) {
       onNotify('ফর্মের নাম লিখুন।', 'error');
       return;
     }
-    if (!form.slug.trim()) {
-      onNotify('ফর্মের ইউনিক URL কোড দিন।', 'error');
+    const cleanSlug = form.slug.trim().replace(/[^a-zA-Z0-9_\-]/g, '');
+    if (cleanSlug.length < 2) {
+      onNotify('ফর্মের ইউনিক URL কোডে কমপক্ষে ২টি ইংরেজি অক্ষর বা সংখ্যা দিন (যেমন: order1)।', 'error');
       return;
     }
-    await onSave(form, isNew);
+    await onSave(
+      {
+        ...form,
+        name: cleanName,
+        title: form.title.trim() || cleanName,
+        slug: cleanSlug,
+      },
+      isNew,
+    );
   };
 
   const handlePaletteGroup = (category: 'basic' | 'choice' | 'media' | 'smart', title: string) => {

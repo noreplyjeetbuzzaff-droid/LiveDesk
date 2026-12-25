@@ -79,7 +79,8 @@ export async function fetchFormSubmissionCount(formId: string): Promise<number> 
 
 function buildSafeFormPayload(form: DynamicForm, isNew: boolean) {
   const safeId = sanitizeId(form.id, 'form');
-  const safeSlug = sanitizeId(form.slug, generateSafeSlug(8)).slice(0, BLUEPRINT_LIMITS.slugMax);
+  const rawSlug = sanitizeId(form.slug, generateSafeSlug(8)).slice(0, BLUEPRINT_LIMITS.slugMax);
+  const safeSlug = rawSlug.length >= 2 ? rawSlug : generateSafeSlug(8);
   const safeFields = (form.fields || []).slice(0, BLUEPRINT_LIMITS.fieldsMax).map((f) => ({
     ...f,
     id: sanitizeId(f.id, 'fld'),
@@ -96,8 +97,8 @@ function buildSafeFormPayload(form: DynamicForm, isNew: boolean) {
   const payload: Record<string, any> = {
     id: safeId,
     slug: safeSlug,
-    name: String(form.name || 'নতুন ফর্ম').trim().slice(0, BLUEPRINT_LIMITS.formNameMax),
-    title: String(form.title || form.name || 'নতুন ফর্ম').trim().slice(0, BLUEPRINT_LIMITS.formTitleMax),
+    name: String(form.name || 'নতুন ফর্ম').trim().slice(0, BLUEPRINT_LIMITS.formNameMax) || 'নতুন ফর্ম',
+    title: String(form.title || form.name || 'নতুন ফর্ম').trim().slice(0, BLUEPRINT_LIMITS.formTitleMax) || 'নতুন ফর্ম',
     description: String(form.description || '').slice(0, BLUEPRINT_LIMITS.formDescMax),
     category: String(form.category || 'সাধারণ').slice(0, BLUEPRINT_LIMITS.formCategoryMax),
     isActive: Boolean(form.isActive),
@@ -132,6 +133,7 @@ function buildSafeFormPayload(form: DynamicForm, isNew: boolean) {
         : [],
       ...(form.sheetConfig?.sheetId !== undefined ? { sheetId: form.sheetConfig.sheetId } : {}),
       ...(form.sheetConfig?.lastSyncedAt ? { lastSyncedAt: String(form.sheetConfig.lastSyncedAt).slice(0, 64) } : {}),
+      ...(form.sheetConfig?.appsScriptUrl ? { appsScriptUrl: String(form.sheetConfig.appsScriptUrl).trim().slice(0, 300) } : {}),
     },
     updatedAt: serverTimestamp(),
   };
@@ -148,7 +150,8 @@ export async function createOrSaveForm(
   previousSlug?: string,
 ): Promise<DynamicForm> {
   const safeId = sanitizeId(form.id, 'form');
-  const safeSlug = sanitizeId(form.slug, generateSafeSlug(8)).slice(0, BLUEPRINT_LIMITS.slugMax);
+  const rawSlug = sanitizeId(form.slug, generateSafeSlug(8)).slice(0, BLUEPRINT_LIMITS.slugMax);
+  const safeSlug = rawSlug.length >= 2 ? rawSlug : generateSafeSlug(8);
   const path = `forms/${safeId}`;
   try {
     const batch = writeBatch(db);
@@ -174,7 +177,8 @@ export async function createOrSaveForm(
       batch.update(formRef, payload);
 
       if (previousSlug && previousSlug !== safeSlug) {
-        batch.delete(doc(db, 'formSlugs', sanitizeId(previousSlug, 'slug')));
+        const prevRef = doc(db, 'formSlugs', sanitizeId(previousSlug, 'slug'));
+        batch.delete(prevRef);
         batch.set(doc(db, 'formSlugs', safeSlug), {
           slug: safeSlug,
           formId: safeId,
@@ -184,18 +188,25 @@ export async function createOrSaveForm(
           createdAt: serverTimestamp(),
         });
       } else {
-        batch.set(
-          doc(db, 'formSlugs', safeSlug),
-          {
+        const slugRef = doc(db, 'formSlugs', safeSlug);
+        const existingSlug = await getDoc(slugRef);
+        if (existingSlug.exists()) {
+          // Only update mutable keys allowed by firestore.rules (never overwrite createdAt!)
+          batch.update(slugRef, {
+            formId: safeId,
+            isActive: Boolean(form.isActive),
+            isPublic: Boolean(form.isPublic),
+          });
+        } else {
+          batch.set(slugRef, {
             slug: safeSlug,
             formId: safeId,
             isActive: Boolean(form.isActive),
             isPublic: Boolean(form.isPublic),
             ownerId: sanitizeId(form.ownerId, 'owner'),
             createdAt: serverTimestamp(),
-          },
-          { merge: true },
-        );
+          });
+        }
       }
     }
 
@@ -373,14 +384,17 @@ export async function savePublicSubmission(params: {
   const docPayload: Record<string, any> = {
     id: subId,
     formId: params.form.id,
-    formTitle: params.form.title.slice(0, BLUEPRINT_LIMITS.formTitleMax),
+    formTitle: (params.form.title || params.form.name || 'ফর্ম').slice(0, BLUEPRINT_LIMITS.formTitleMax),
     formSlug: params.form.slug,
     status: 'pending',
-    data: JSON.parse(JSON.stringify(params.sanitizedData)),
+    data: JSON.parse(JSON.stringify(params.sanitizedData || {})),
     fieldLabels,
-    displayDateTime: params.displayDateTime.slice(0, BLUEPRINT_LIMITS.displayDateMax),
-    idempotencyKey: params.idempotencyKey.slice(0, BLUEPRINT_LIMITS.idempotencyMax),
-    dedupeHash: params.dedupeHash.slice(0, 128),
+    displayDateTime: (params.displayDateTime || new Date().toLocaleString('en-GB')).slice(0, BLUEPRINT_LIMITS.displayDateMax),
+    idempotencyKey: (params.idempotencyKey && params.idempotencyKey.length >= 8
+      ? params.idempotencyKey
+      : `idk_${Date.now()}_${generateSafeSlug(8)}`
+    ).slice(0, BLUEPRINT_LIMITS.idempotencyMax),
+    dedupeHash: (params.dedupeHash || subId).slice(0, 128),
     sheetSynced: false,
     notes: '',
     submittedAt: serverTimestamp(),

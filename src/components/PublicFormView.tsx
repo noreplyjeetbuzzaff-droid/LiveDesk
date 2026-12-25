@@ -30,6 +30,7 @@ import type {
   SubmissionFieldValue,
 } from '../types/form';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { Submit3DModal, type SubmitStage } from './Submit3DModal';
 import { Upgrading3DScene } from './Upgrading3DScene';
 
 interface PublicFormViewProps {
@@ -85,6 +86,7 @@ export function PublicFormView({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitStage, setSubmitStage] = useState<SubmitStage>('validating');
   const [idempotencyKey, setIdempotencyKey] = useState(() => `idk_${Date.now()}_${generateSafeSlug(10)}`);
   const [submittedReceipt, setSubmittedReceipt] = useState<{
     submissionId: string;
@@ -208,6 +210,8 @@ export function PublicFormView({
     }
 
     setSubmitting(true);
+    setSubmitStage('validating');
+    const startedAt = Date.now();
     try {
       const serverCheck = await validateSubmissionOnServer({
         formId: form.id,
@@ -225,7 +229,7 @@ export function PublicFormView({
         return;
       }
 
-      // If form has no explicit auto_id field but UID config is enabled, fetch one server-side
+      // If form has no explicit auto_id field but UID config is enabled, fetch one (with static fallback)
       let finalUidValue = serverCheck.uidValue;
       let finalUidSignature = serverCheck.uidSignature;
       if (!finalUidValue && form.uidConfig?.enabled) {
@@ -240,6 +244,7 @@ export function PublicFormView({
         finalUidSignature = autoTok.signature;
       }
 
+      setSubmitStage('saving');
       const saved = await savePublicSubmission({
         form,
         sanitizedData: serverCheck.sanitizedData,
@@ -251,30 +256,40 @@ export function PublicFormView({
         submittedByUid: currentUser?.uid,
       });
 
-      // Automatically forward submission to Google Sheets via Apps Script (non-blocking)
+      // Automatically forward submission to Google Sheets via Apps Script (short safe await)
+      setSubmitStage('syncing');
       const sheetTitle = (form.sheetConfig?.sheetTitle || form.name || 'Orders').slice(0, 80);
-      callAppsScript(
-        {
-          action: 'submit',
-          sheetTitle,
-          formTitle: form.title,
-          fields: form.fields,
-          submission: {
-            id: saved.id,
-            uidValue: finalUidValue || saved.id,
-            displayDateTime: serverCheck.displayDateTime,
-            status: 'pending',
-            data: serverCheck.sanitizedData,
-            fieldLabels: form.fields.reduce<Record<string, string>>((acc, f) => {
-              acc[f.id] = f.label;
-              return acc;
-            }, {}),
+      await Promise.race([
+        callAppsScript(
+          {
+            action: 'submit',
+            sheetTitle,
+            formTitle: form.title,
+            fields: form.fields,
+            submission: {
+              id: saved.id,
+              uidValue: finalUidValue || saved.id,
+              displayDateTime: serverCheck.displayDateTime,
+              status: 'pending',
+              data: serverCheck.sanitizedData,
+              fieldLabels: form.fields.reduce<Record<string, string>>((acc, f) => {
+                acc[f.id] = f.label;
+                return acc;
+              }, {}),
+            },
           },
-        },
-        form.sheetConfig?.appsScriptUrl,
-      ).catch((err) => {
-        console.warn('Apps Script auto-sync skipped:', err);
-      });
+          form.sheetConfig?.appsScriptUrl,
+        ).catch((err) => {
+          console.warn('Apps Script auto-sync skipped:', err);
+        }),
+        new Promise((resolve) => window.setTimeout(resolve, 4500)),
+      ]);
+
+      // Keep the 3D spinner popup visible briefly so the submission feedback feels crisp & smooth
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 1200) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1200 - elapsed));
+      }
 
       setSubmittedReceipt({
         submissionId: saved.id,
@@ -283,10 +298,12 @@ export function PublicFormView({
         message: form.design.successMessage || 'আপনার ফর্মটি সফলভাবে জমা হয়েছে!',
       });
     } catch (err: any) {
+      console.error('Public submission error:', err);
+      const msg = String(err?.message || '').toLowerCase();
       setGlobalError(
-        err?.message?.includes('permission')
-          ? 'ফর্মটি বর্তমানে গ্রহণযোগ্য নয় অথবা লগইন প্রয়োজন।'
-          : 'ফর্ম জমা দিতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।',
+        msg.includes('permission')
+          ? 'এই ফর্মে বর্তমানে ডাটা জমা দেওয়ার অনুমতি নেই (ফর্মটি বন্ধ বা প্রাইভেট হতে পারে)।'
+          : `ফর্ম জমা দিতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।`,
       );
     } finally {
       setSubmitting(false);
@@ -765,6 +782,8 @@ export function PublicFormView({
           )}
         </div>
       </main>
+
+      <Submit3DModal open={submitting} stage={submitStage} darkMode={darkMode} />
     </div>
   );
 }

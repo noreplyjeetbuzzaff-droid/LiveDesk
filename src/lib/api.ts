@@ -1,5 +1,6 @@
 import type { DynamicForm, GeneratedUidPayload } from '../types/form';
 import { getAccessToken } from './firebase';
+import { formatDhakaDateTime, validateDynamicField } from './validation';
 
 function getAuthHeaders(): Record<string, string> {
   const token = getAccessToken();
@@ -10,6 +11,156 @@ function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+async function tryParseJson(res: Response): Promise<any | null> {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) return null;
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function randomChars(chars: string, length: number): string {
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let out = '';
+  for (let i = 0; i < length; i++) out += chars[bytes[i] % chars.length];
+  return out;
+}
+
+function buildFallbackUid(formatPattern: string, prefix: string, randomLength: number): string {
+  const now = new Date();
+  const yyyy = String(now.getFullYear());
+  const yy = yyyy.slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const safePrefix = (prefix || 'ORD').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'ORD';
+  const pattern = formatPattern || '{PREFIX}-{YYYY}-{RAND6}';
+  let uid = pattern
+    .replace(/\{PREFIX\}/gi, safePrefix)
+    .replace(/\{YYYY\}/gi, yyyy)
+    .replace(/\{YY\}/gi, yy)
+    .replace(/\{MM\}/gi, mm)
+    .replace(/\{DD\}/gi, dd)
+    .replace(/\{RAND(\d+)\}/gi, (_m, n) => randomChars('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', Math.min(Math.max(Number(n) || randomLength, 3), 12)))
+    .replace(/\{NUM(\d+)\}/gi, (_m, n) => randomChars('0123456789', Math.min(Math.max(Number(n) || 6, 3), 12)))
+    .replace(/\{SEQ(\d+)\}/gi, (_m, n) => randomChars('0123456789', Math.min(Math.max(Number(n) || 4, 3), 12)));
+  if (uid === pattern) {
+    uid = `${safePrefix}-${yyyy}-${randomChars('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', randomLength)}`;
+  }
+  return uid.slice(0, 80);
+}
+
+async function hashTextSha256(text: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const buf = new TextEncoder().encode(text);
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // ignore fallback
+  }
+  return `h_${Date.now().toString(36)}_${randomChars('abcdef0123456789', 16)}`;
+}
+
+async function buildFallbackValidation(params: {
+  formId: string;
+  fields: DynamicForm['fields'];
+  values: Record<string, any>;
+  uidTokens: Record<string, { uid: string; signature: string; issuedAt: number }>;
+  idempotencyKey: string;
+}) {
+  const fieldErrors: Record<string, string> = {};
+  const sanitizedData: Record<string, any> = {};
+  let uidValue = '';
+  let uidSignature = '';
+  const dedupeParts: string[] = [params.formId];
+
+  for (const field of params.fields || []) {
+    const rawVal = params.values?.[field.id];
+    const err = validateDynamicField(field, rawVal ?? '', params.values || {}, params.fields || []);
+    if (err) {
+      fieldErrors[field.id] = err;
+      continue;
+    }
+
+    if (field.type === 'password') {
+      const str = typeof rawVal === 'string' ? rawVal : '';
+      sanitizedData[field.id] = str ? `sha256:${(await hashTextSha256(str)).slice(0, 48)}` : '';
+      continue;
+    }
+
+    if (field.type === 'auto_id') {
+      const str = typeof rawVal === 'string' ? rawVal.trim() : '';
+      const tok = params.uidTokens?.[field.id];
+      sanitizedData[field.id] = str;
+      if (str && !uidValue) {
+        uidValue = str;
+        uidSignature = tok?.signature || `local_${str}`;
+      }
+      if (str) dedupeParts.push(`uid:${str}`);
+      continue;
+    }
+
+    if (field.type === 'file' || field.type === 'image') {
+      if (rawVal && typeof rawVal === 'object' && rawVal.__kind === 'file') {
+        sanitizedData[field.id] = {
+          __kind: 'file',
+          name: String(rawVal.name || '').slice(0, 180),
+          size: Number(rawVal.size || 0),
+          type: String(rawVal.type || 'application/octet-stream').slice(0, 100),
+          ...(rawVal.previewDataUrl ? { previewDataUrl: String(rawVal.previewDataUrl) } : {}),
+        };
+      } else {
+        sanitizedData[field.id] = null;
+      }
+      continue;
+    }
+
+    if (field.type === 'checkbox') {
+      sanitizedData[field.id] = Array.isArray(rawVal) ? rawVal : Boolean(rawVal);
+      continue;
+    }
+
+    const cleanStr = rawVal === null || rawVal === undefined ? '' : String(rawVal).trim();
+    sanitizedData[field.id] = cleanStr;
+    if ((field.type === 'mobile' || field.type === 'email') && cleanStr) {
+      dedupeParts.push(`${field.type}:${cleanStr.toLowerCase()}`);
+    }
+  }
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return {
+      ok: false,
+      sanitizedData: {},
+      uidValue: '',
+      uidSignature: '',
+      dedupeHash: '',
+      displayDateTime: '',
+      fieldErrors,
+      error: 'অনুগ্রহ করে লাল চিহ্নিত ফিল্ডগুলো সঠিকভাবে পূরণ করুন।',
+    };
+  }
+
+  const dedupeHash = (await hashTextSha256(dedupeParts.join('|'))).slice(0, 64);
+  return {
+    ok: true,
+    sanitizedData,
+    uidValue,
+    uidSignature,
+    dedupeHash,
+    displayDateTime: formatDhakaDateTime(new Date()),
+  };
+}
+
 export async function requestServerUid(params: {
   formId: string;
   fieldId: string;
@@ -17,16 +168,31 @@ export async function requestServerUid(params: {
   prefix?: string;
   randomLength?: number;
 }): Promise<GeneratedUidPayload> {
-  const res = await fetch('/api/uid/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error || 'ইউনিক আইডি তৈরি করতে ব্যর্থ হয়েছে।');
+  try {
+    const res = await fetch('/api/uid/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const data = await tryParseJson(res);
+    if (res.ok && data?.uid) {
+      return data as GeneratedUidPayload;
+    }
+  } catch {
+    // Fallback below when backend route is unreachable (e.g. static Vercel hosting)
   }
-  return data as GeneratedUidPayload;
+
+  const uid = buildFallbackUid(
+    params.formatPattern || '{PREFIX}-{YYYY}-{RAND6}',
+    params.prefix || 'ORD',
+    params.randomLength || 6,
+  );
+  return {
+    uid,
+    signature: `local_${await hashTextSha256(`${params.formId}:${params.fieldId}:${uid}`)}`.slice(0, 64),
+    issuedAt: Date.now(),
+    formatUsed: params.formatPattern || '{PREFIX}-{YYYY}-{RAND6}',
+  };
 }
 
 export async function validateSubmissionOnServer(params: {
@@ -46,25 +212,33 @@ export async function validateSubmissionOnServer(params: {
   fieldErrors?: Record<string, string>;
   error?: string;
 }> {
-  const res = await fetch('/api/submissions/validate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    return {
-      ok: false,
-      sanitizedData: {},
-      uidValue: '',
-      uidSignature: '',
-      dedupeHash: '',
-      displayDateTime: '',
-      fieldErrors: data?.fieldErrors,
-      error: data?.error || 'তথ্য যাচাইকরণে সমস্যা হয়েছে।',
-    };
+  try {
+    const res = await fetch('/api/submissions/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const data = await tryParseJson(res);
+    if (data && typeof data.ok === 'boolean') {
+      if (!res.ok) {
+        return {
+          ok: false,
+          sanitizedData: {},
+          uidValue: '',
+          uidSignature: '',
+          dedupeHash: '',
+          displayDateTime: '',
+          fieldErrors: data?.fieldErrors,
+          error: data?.error || 'তথ্য যাচাইকরণে সমস্যা হয়েছে।',
+        };
+      }
+      return data;
+    }
+  } catch {
+    // Fallback below when /api/submissions/validate is unreachable
   }
-  return data;
+
+  return buildFallbackValidation(params);
 }
 
 export async function createFormSpreadsheet(params: {

@@ -484,8 +484,20 @@ export default function App() {
 
       notify(isNew ? 'নতুন ফর্ম সফলভাবে তৈরি হয়েছে!' : 'ফর্ম সফলভাবে আপডেট হয়েছে!', 'success');
     } catch (err: any) {
-      notify('ফর্ম সংরক্ষণ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
-      console.error(err);
+      console.error('Form save error:', err);
+      const rawMsg = String(err?.message || '');
+      let detail = rawMsg;
+      try {
+        const parsed = JSON.parse(rawMsg);
+        if (parsed?.error) detail = String(parsed.error);
+      } catch {
+        // non-JSON message
+      }
+      if (detail.toLowerCase().includes('permission')) {
+        notify('ফর্ম সংরক্ষণের অনুমতি নেই (permission-denied)। অনুগ্রহ করে লগআউট করে noreply.jeetbuzzaff@gmail.com দিয়ে আবার লগইন করুন।', 'error');
+      } else {
+        notify(`ফর্ম সংরক্ষণ করতে সমস্যা হয়েছে: ${detail.slice(0, 140) || 'আবার চেষ্টা করুন।'}`, 'error');
+      }
     } finally {
       setSavingForm(false);
     }
