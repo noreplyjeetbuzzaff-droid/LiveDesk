@@ -72,6 +72,8 @@ import type {
 function parsePublicSlugFromLocation(): string | null {
   const pathMatch = window.location.pathname.match(/^\/form\/([a-zA-Z0-9_\-]+)\/?$/);
   if (pathMatch) return pathMatch[1];
+  const hashMatch = window.location.hash.match(/^#\/?form\/([a-zA-Z0-9_\-]+)\/?$/);
+  if (hashMatch) return hashMatch[1];
   const params = new URLSearchParams(window.location.search);
   const qForm = params.get('form');
   if (qForm && /^[a-zA-Z0-9_\-]+$/.test(qForm)) return qForm;
@@ -80,7 +82,8 @@ function parsePublicSlugFromLocation(): string | null {
 
 function isAdminRouteFromLocation(): boolean {
   const path = window.location.pathname.replace(/\/+$/, '');
-  return path === '/admin24' || path.endsWith('/admin24');
+  const hash = window.location.hash.replace(/\/+$/, '').replace(/^#\/?/, '/');
+  return path === '/admin24' || path.endsWith('/admin24') || hash === '/admin24';
 }
 
 const NAV_ITEMS: Array<{
@@ -164,14 +167,18 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Sync browser navigation
+  // Sync browser navigation (pathname + hash fallback)
   useEffect(() => {
-    const onPopState = () => {
+    const syncRoute = () => {
       setPublicSlug(parsePublicSlugFromLocation());
       setIsAdminRoute(isAdminRouteFromLocation());
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
   }, []);
 
   const navigateToPublicForm = (slug: string) => {
@@ -777,7 +784,6 @@ export default function App() {
       <PublicPortalView
         darkMode={darkMode}
         onToggleTheme={() => setDarkMode((v) => !v)}
-        onOpenFormByCode={navigateToPublicForm}
       />
     );
   }

@@ -329,17 +329,20 @@ export function PublicFormView({
               <GoogleSignInButton onClick={onSignIn} label="Google দিয়ে সাইন ইন করুন" />
             </div>
           ) : !form || reason === 'not_found' || reason === 'inactive' ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-                {reason === 'inactive'
-                  ? 'ফর্মটি বর্তমানে বন্ধ আছে'
-                  : 'ফর্মটি খুঁজে পাওয়া যায়নি'}
-              </h1>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                {reason === 'inactive'
-                  ? 'অ্যাডমিন সাময়িকভাবে এই ফর্মের সাবমিশন গ্রহণ বন্ধ রেখেছেন।'
-                  : 'অনুগ্রহ করে সঠিক ফর্ম লিংকটি যাচাই করে আবার চেষ্টা করুন।'}
-              </p>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-4">
+              <div className="w-12 h-12 rounded-full bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center mx-auto">
+                <RefreshCw className="w-5 h-5" />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+                  System Upgrading
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  {reason === 'inactive'
+                    ? 'ফর্মটি সাময়িকভাবে আপগ্রেডের জন্য বন্ধ আছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+                    : 'সিস্টেম আপগ্রেড চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'}
+                </p>
+              </div>
             </div>
           ) : submittedReceipt ? (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
