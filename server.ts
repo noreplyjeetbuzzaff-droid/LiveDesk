@@ -448,6 +448,26 @@ function createApp() {
           continue;
         }
 
+        if (type === 'confirm_password') {
+          const strVal = typeof val === 'string' ? val.trim() : '';
+          if (required && !strVal) {
+            fieldErrors[fid] = `${label} পূরণ করা আবশ্যক।`;
+            continue;
+          }
+          const target = field.matchFieldId
+            ? fields.find((f: any) => f.id === field.matchFieldId)
+            : fields.filter((f: any) => f.type === 'password').slice(-1)[0];
+          const expected = target && typeof rawValues[target.id] === 'string'
+            ? rawValues[target.id].trim()
+            : '';
+          if (strVal && expected && strVal !== expected) {
+            fieldErrors[fid] = `${label} অবশ্যই ${target?.label || 'নতুন পাসওয়ার্ড'}-এর সাথে হুবহু মিলতে হবে।`;
+            continue;
+          }
+          sanitizedData[fid] = strVal;
+          continue;
+        }
+
         if (type === 'checkbox') {
           if (Array.isArray(field.options) && field.options.length > 0) {
             const arr = Array.isArray(val) ? val.map((x) => String(x).slice(0, 200)).slice(0, 30) : [];

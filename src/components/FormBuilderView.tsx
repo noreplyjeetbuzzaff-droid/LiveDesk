@@ -30,6 +30,7 @@ import {
 import { getAccessToken } from '../lib/firebase';
 import { generateSafeSlug } from '../lib/validation';
 import type { AutoIdCategory, DynamicForm, FieldType, FormField } from '../types/form';
+import { PortalHeaderBanner } from './PortalHeaderBanner';
 
 interface FormBuilderViewProps {
   initialForm: DynamicForm;
@@ -42,12 +43,12 @@ interface FormBuilderViewProps {
 }
 
 const ACCENT_PRESETS = [
-  { label: 'টিল (ডিফল্ট)', color: '#0F766E' },
-  { label: 'নীল', color: '#0369A1' },
-  { label: 'সবুজ', color: '#047857' },
-  { label: 'স্লেট', color: '#334155' },
-  { label: 'ইন্ডিগো', color: '#4338CA' },
-  { label: 'অ্যাম্বার', color: '#B45309' },
+  { label: 'পোর্টাল নীল (ডিফল্ট)', color: '#1D6FD8' },
+  { label: 'টিল', color: '#0F766E' },
+  { label: 'আকাশি', color: '#0284C7' },
+  { label: 'রয়্যাল ব্লু', color: '#1E40AF' },
+  { label: 'ইন্ডিগো', color: '#4F46E5' },
+  { label: 'সবুজ', color: '#0D9488' },
 ];
 
 export function FormBuilderView({
@@ -74,6 +75,7 @@ export function FormBuilderView({
 
   const selectedField = form.fields.find((f) => f.id === selectedFieldId) || null;
   const autoIdFields = form.fields.filter((f) => f.type === 'auto_id');
+  const passwordFields = form.fields.filter((f) => f.type === 'password');
 
   const addField = (type: FieldType, insertAt?: number) => {
     if (form.fields.length >= 50) {
@@ -404,9 +406,22 @@ export function FormBuilderView({
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             {/* Customizable Form Header */}
             {(() => {
-              const accent = form.design.primaryColor || '#0F766E';
-              const hStyle = form.design.headerStyle || 'bar';
+              const accent = form.design.primaryColor || '#1D6FD8';
+              const hStyle = form.design.headerStyle || 'portal';
               const isCenter = form.design.headerAlign === 'center';
+              if (hStyle === 'portal') {
+                return (
+                  <PortalHeaderBanner
+                    subtitle={form.design.bannerSubtitle || form.category || 'Fast Service Portal'}
+                    title={form.title || 'ফর্মের শিরোনাম'}
+                    description={form.description}
+                    category={form.category}
+                    primaryColor={accent}
+                    logoUrl={form.design.headerLogoUrl}
+                    align={form.design.headerAlign || 'left'}
+                  />
+                );
+              }
               const solidBg = hStyle === 'solid';
               const softBg = hStyle === 'soft';
               return (
@@ -528,7 +543,15 @@ export function FormBuilderView({
                       ) : (
                         <input
                           disabled
-                          type={field.type === 'mobile' ? 'tel' : field.type === 'confirm_id' ? 'text' : field.type}
+                          type={
+                            field.type === 'mobile'
+                              ? 'tel'
+                              : field.type === 'confirm_id'
+                              ? 'text'
+                              : field.type === 'confirm_password'
+                              ? 'password'
+                              : field.type
+                          }
                           placeholder={field.placeholder}
                           className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
                         />
@@ -950,6 +973,31 @@ export function FormBuilderView({
                       </div>
                     )}
 
+                    {selectedField.type === 'confirm_password' && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                          কোন পাসওয়ার্ড ফিল্ডের সাথে মিলাবে?
+                        </label>
+                        <select
+                          value={selectedField.matchFieldId || passwordFields[0]?.id || ''}
+                          onChange={(e) =>
+                            updateField(selectedField.id, { matchFieldId: e.target.value })
+                          }
+                          className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                        >
+                          {passwordFields.length === 0 ? (
+                            <option value="">প্রথমে একটি নতুন পাসওয়ার্ড ফিল্ড যোগ করুন</option>
+                          ) : (
+                            passwordFields.map((pf) => (
+                              <option key={pf.id} value={pf.id}>
+                                {pf.label}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                    )}
+
                     {(selectedField.type === 'text' ||
                       selectedField.type === 'textarea' ||
                       selectedField.type === 'number') && (
@@ -1078,18 +1126,19 @@ export function FormBuilderView({
                       হেডার স্টাইল
                     </label>
                     <select
-                      value={form.design.headerStyle || 'bar'}
+                      value={form.design.headerStyle || 'portal'}
                       onChange={(e) =>
                         setForm((prev) => ({
                           ...prev,
                           design: {
                             ...prev.design,
-                            headerStyle: e.target.value as 'bar' | 'solid' | 'soft',
+                            headerStyle: e.target.value as 'portal' | 'bar' | 'solid' | 'soft',
                           },
                         }))
                       }
                       className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                     >
+                      <option value="portal">পোর্টাল ডার্ক কার্ড (রেফারেন্স ডিজাইন)</option>
                       <option value="bar">সাদা হেডার + কালার বার</option>
                       <option value="solid">রঙিন ব্যানার হেডার</option>
                       <option value="soft">হালকা টিন্ট হেডার</option>

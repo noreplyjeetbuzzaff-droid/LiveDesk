@@ -12,7 +12,8 @@ export type FieldType =
   | 'image'
   | 'textarea'
   | 'auto_id'
-  | 'confirm_id';
+  | 'confirm_id'
+  | 'confirm_password';
 
 export type AutoIdCategory =
   | 'new_uid'
@@ -69,7 +70,7 @@ export interface FormDesign {
   bannerSubtitle: string;
   successMessage: string;
   showProgressBar: boolean;
-  headerStyle?: 'bar' | 'solid' | 'soft';
+  headerStyle?: 'portal' | 'bar' | 'solid' | 'soft';
   headerAlign?: 'left' | 'center';
   headerLogoUrl?: string;
 }

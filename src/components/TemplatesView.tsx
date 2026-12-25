@@ -1,73 +1,135 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Check, Eye, Layers, Sparkles, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Calendar,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Hash,
+  KeyRound,
+  Layers,
+  Lock,
+  Mail,
+  MapPin,
+  Phone,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Type,
+  Upload,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { FIELD_TYPE_LABEL_MAP, FORM_TEMPLATES, type FormTemplate } from '../lib/templates';
 import type { FormField } from '../types/form';
+import { PortalHeaderBanner } from './PortalHeaderBanner';
 
 interface TemplatesViewProps {
   onUseTemplate: (template: FormTemplate) => void;
   onCreateBlank: () => void;
 }
 
+function getPreviewLeadingIcon(field: FormField) {
+  const lbl = (field.label || '').toLowerCase();
+  if (field.type === 'mobile') return Phone;
+  if (field.type === 'email') return Mail;
+  if (field.type === 'auto_id') return KeyRound;
+  if (field.type === 'confirm_id' || field.type === 'confirm_password') return ShieldCheck;
+  if (field.type === 'password') return Lock;
+  if (field.type === 'date') return Calendar;
+  if (field.type === 'number') {
+    if (lbl.includes('টাকা') || lbl.includes('ব্যালেন্স') || lbl.includes('ফি') || lbl.includes('মূল্য')) {
+      return Wallet;
+    }
+    return Hash;
+  }
+  if (field.type === 'textarea' && lbl.includes('ঠিকানা')) return MapPin;
+  return Type;
+}
+
 function PreviewFieldMock({ field }: { field: FormField }) {
+  const Icon = getPreviewLeadingIcon(field);
   const typeLabel = FIELD_TYPE_LABEL_MAP[field.type] || field.type;
+  const isPwd = field.type === 'password' || field.type === 'confirm_password';
+
   return (
     <div className={field.design?.width === 'full' ? 'sm:col-span-2' : ''}>
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span className="text-xs font-medium text-slate-200">
           {field.label}
-          {field.required && <span className="text-rose-500 ml-0.5">*</span>}
+          {field.required && <span className="text-rose-400 ml-1">*</span>}
         </span>
-        <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 shrink-0">
+        <span className="text-[10px] font-medium text-slate-400 shrink-0">
           {typeLabel}
         </span>
       </div>
 
-      {field.type === 'textarea' ? (
-        <div className="min-h-[60px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-400">
-          {field.placeholder || 'বিস্তারিত লিখুন...'}
+      {field.type === 'auto_id' ? (
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0 h-11 rounded-xl border border-slate-700/80 bg-[#1B273A] px-3 flex items-center gap-2.5">
+            <KeyRound className="w-4 h-4 text-slate-400 shrink-0" />
+            <span className="text-xs font-mono font-semibold text-emerald-400 truncate">
+              {field.autoIdPrefix || 'ORD'}-2026-PPPKU2
+            </span>
+          </div>
+          <span className="w-10 h-11 rounded-xl border border-slate-700/80 bg-[#1B273A] flex items-center justify-center text-slate-300 shrink-0">
+            <Copy className="w-4 h-4" />
+          </span>
+          <span className="w-10 h-11 rounded-xl border border-slate-700/80 bg-[#1B273A] flex items-center justify-center text-slate-300 shrink-0">
+            <RefreshCw className="w-4 h-4" />
+          </span>
+        </div>
+      ) : field.type === 'textarea' ? (
+        <div className="min-h-[68px] rounded-xl border border-slate-700/80 bg-[#1B273A] px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-slate-400">
+          <Icon className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+          <span>{field.placeholder || 'বিস্তারিত লিখুন...'}</span>
         </div>
       ) : field.type === 'radio' || (field.type === 'checkbox' && field.options && field.options.length > 0) ? (
-        <div className="flex flex-wrap gap-2 pt-0.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
           {(field.options || []).map((opt) => (
             <span
               key={opt}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-600 dark:text-slate-300"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-[#1B273A] px-3 py-2 text-xs text-slate-200"
             >
               <span
-                className={`w-3 h-3 border border-slate-400 dark:border-slate-600 shrink-0 ${
+                className={`w-3.5 h-3.5 border border-slate-500 shrink-0 ${
                   field.type === 'radio' ? 'rounded-full' : 'rounded-sm'
                 }`}
               />
-              {opt}
+              <span className="truncate">{opt}</span>
             </span>
           ))}
         </div>
       ) : field.type === 'checkbox' ? (
-        <div className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
-          <Check className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        <div className="flex items-center gap-2.5 rounded-xl border border-slate-700/80 bg-[#1B273A] px-3.5 py-2.5 text-xs text-slate-200">
+          <Check className="w-4 h-4 text-slate-400 shrink-0" />
           <span>{field.label}</span>
         </div>
       ) : field.type === 'file' || field.type === 'image' ? (
-        <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-3 text-center text-xs text-slate-500 dark:text-slate-400">
-          {field.type === 'image' ? 'ছবি / স্ক্রিনশট আপলোড বক্স (JPG/PNG)' : 'ডকুমেন্ট আপলোড বক্স (PDF/DOC)'}
+        <div className="rounded-xl border border-dashed border-slate-600 bg-[#1B273A]/70 px-3 py-3.5 flex items-center justify-center gap-2 text-xs text-slate-300">
+          <Upload className="w-4 h-4 text-slate-400" />
+          <span>{field.type === 'image' ? 'ছবি / স্ক্রিনশট আপলোড (JPG/PNG)' : 'ডকুমেন্ট আপলোড (PDF/DOC)'}</span>
         </div>
       ) : (
-        <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs text-slate-400 truncate">
-          {field.type === 'auto_id'
-            ? `${field.autoIdFormat || `${field.autoIdPrefix || 'ID'}-XXXX`} (স্বয়ংক্রিয় তৈরি হবে)`
-            : field.type === 'password'
-              ? '•••••••• (অ্যাডমিন যাচাইয়ের জন্য সুরক্ষিত)'
-              : field.placeholder || (field.type === 'dropdown' ? 'তালিকা থেকে বাছাই করুন ▾' : 'ইনপুট ফিল্ড')}
+        <div className="h-11 rounded-xl border border-slate-700/80 bg-[#1B273A] px-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Icon className="w-4 h-4 text-slate-400 shrink-0" />
+            <span className="text-xs text-slate-400 truncate">
+              {field.placeholder || (field.type === 'dropdown' ? 'একটি অপশন নির্বাচন করুন' : field.label)}
+            </span>
+          </div>
+          {isPwd && <EyeOff className="w-4 h-4 text-slate-400 shrink-0" />}
         </div>
       )}
 
       {field.type === 'dropdown' && field.options && field.options.length > 0 && (
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
+        <p className="text-[11px] text-slate-400 mt-1 truncate">
           অপশন: {field.options.join(', ')}
         </p>
       )}
       {field.design?.helpText && (
-        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">{field.design.helpText}</p>
+        <p className="text-[11px] text-slate-400 mt-1">{field.design.helpText}</p>
       )}
     </div>
   );
@@ -95,13 +157,13 @@ export function TemplatesView({ onUseTemplate, onCreateBlank }: TemplatesViewPro
             প্রফেশনাল ফর্ম টেমপ্লেট ({FORM_TEMPLATES.length}টি)
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            যেকোনো টেমপ্লেট আগে পরিদর্শন করুন, তারপর এক ক্লিকে নতুন ফর্ম তৈরি করে হেডার ও ফিল্ড নিজের মতো পরিবর্তন করুন।
+            প্রতিটি টেমপ্লেট আধুনিক মোবাইল-ফ্রেন্ডলি পোর্টাল ডিজাইনে সাজানো। পরিদর্শন করে এক ক্লিকে ফর্ম তৈরি করুন।
           </p>
         </div>
         <button
           type="button"
           onClick={onCreateBlank}
-          className="px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
         >
           ফাঁকা ফর্ম দিয়ে শুরু করুন
         </button>
@@ -117,9 +179,9 @@ export function TemplatesView({ onUseTemplate, onCreateBlank }: TemplatesViewPro
               key={cat}
               type="button"
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap ${
                 active
-                  ? 'bg-teal-700 border-teal-700 text-white'
+                  ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
@@ -129,174 +191,163 @@ export function TemplatesView({ onUseTemplate, onCreateBlank }: TemplatesViewPro
         })}
       </div>
 
+      {/* Template Grid using Portal Card Preview */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         {filteredTemplates.map((tpl) => (
           <article
             key={tpl.id}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+            className="bg-[#0F1B2E] border border-slate-700/70 rounded-2xl overflow-hidden flex flex-col justify-between shadow-sm hover:border-blue-500/60 transition-colors"
           >
             <div>
-              <div className="h-1.5 w-full" style={{ backgroundColor: tpl.primaryColor }} />
-              <div className="p-6 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span>{tpl.category}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">{tpl.fields.length}টি ফিল্ড</span>
-                </div>
+              <PortalHeaderBanner
+                subtitle={tpl.category}
+                title={tpl.name}
+                category={tpl.category}
+                primaryColor={tpl.primaryColor}
+                compact
+              />
 
-                <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                  {tpl.name}
-                </h3>
-
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              <div className="p-5 space-y-3.5">
+                <p className="text-xs text-slate-300 leading-relaxed min-h-[36px]">
                   {tpl.description}
                 </p>
 
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>অন্তর্ভুক্ত ফিল্ডসমূহ</span>
+                {/* Mini Field Preview Strips matching the portal screenshot */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5" />
+                      অন্তর্ভুক্ত ফিল্ড ({tpl.fields.length}টি)
+                    </span>
+                    <span className="font-mono text-emerald-400">{tpl.uidConfig.prefix}-XXXX</span>
                   </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {tpl.fields.slice(0, 6).map((f) => f.label).join(' · ')}
-                    {tpl.fields.length > 6 ? ` · + আরও ${tpl.fields.length - 6}টি` : ''}
-                  </p>
+                  <div className="space-y-1.5">
+                    {tpl.fields.slice(0, 3).map((f) => {
+                      const FIcon = getPreviewLeadingIcon(f);
+                      return (
+                        <div
+                          key={f.id}
+                          className="h-9 rounded-lg border border-slate-700/70 bg-[#1B273A] px-2.5 flex items-center justify-between gap-2"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <FIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span
+                              className={`text-[11px] truncate ${
+                                f.type === 'auto_id' ? 'font-mono text-emerald-400' : 'text-slate-300'
+                              }`}
+                            >
+                              {f.label}
+                            </span>
+                          </span>
+                          {(f.type === 'password' || f.type === 'confirm_password') && (
+                            <EyeOff className="w-3 h-3 text-slate-500 shrink-0" />
+                          )}
+                        </div>
+                      );
+                    })}
+                    {tpl.fields.length > 3 && (
+                      <p className="text-[11px] text-slate-400 pl-1">
+                        + আরও {tpl.fields.length - 3}টি ফিল্ড রয়েছে
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="px-6 py-4 bg-slate-50/70 dark:bg-slate-950/50 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 shrink-0">
-                {tpl.uidConfig.prefix}-XXXX
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewTemplate(tpl)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors whitespace-nowrap"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  পরিদর্শন করুন
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUseTemplate(tpl)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium transition-colors whitespace-nowrap"
-                >
-                  ব্যবহার করুন
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
+            <div className="px-5 py-3.5 bg-[#0A1322] border-t border-slate-800/80 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPreviewTemplate(tpl)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-700 bg-[#152238] hover:bg-[#1D2D48] text-slate-200 text-xs font-medium transition-colors whitespace-nowrap"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                পরিদর্শন করুন
+              </button>
+              <button
+                type="button"
+                onClick={() => onUseTemplate(tpl)}
+                style={{ backgroundColor: tpl.primaryColor }}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl hover:opacity-95 text-white text-xs font-semibold transition-opacity whitespace-nowrap"
+              >
+                ব্যবহার করুন
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </article>
         ))}
       </div>
 
-      {/* Live Template Inspection Modal */}
+      {/* Live Dark-Navy Mobile Portal Inspection Modal */}
       {previewTemplate && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="template-preview-title"
           onClick={() => setPreviewTemplate(null)}
         >
           <div
-            className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full max-w-lg max-h-[92vh] flex flex-col bg-[#081020] border border-slate-700/80 rounded-2xl shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Top Bar */}
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+            <div className="px-5 py-3.5 border-b border-slate-800 bg-[#0C1628] flex items-center justify-between gap-4 shrink-0">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <Sparkles className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                  <span>টেমপ্লেট পরিদর্শন</span>
-                  <span>·</span>
-                  <span>{previewTemplate.category}</span>
+                <div className="flex items-center gap-1.5 text-[11px] text-blue-400">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>মোবাইল পোর্টাল প্রিভিউ</span>
                 </div>
-                <h3 id="template-preview-title" className="text-lg font-bold text-slate-900 dark:text-white truncate mt-0.5">
+                <h3 id="template-preview-title" className="text-sm font-bold text-white truncate">
                   {previewTemplate.name}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewTemplate(null)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                className="p-2 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white shrink-0"
                 aria-label="বন্ধ করুন"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Scrollable Preview Body */}
-            <div className="p-6 overflow-y-auto space-y-5 flex-1">
-              {/* Mock Form Header */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-950">
-                <div className="h-2 w-full" style={{ backgroundColor: previewTemplate.primaryColor }} />
-                <div className="p-5 space-y-1.5">
-                  <p className="text-xs font-medium" style={{ color: previewTemplate.primaryColor }}>
-                    {previewTemplate.bannerSubtitle}
-                  </p>
-                  <h4 className="text-xl font-bold text-slate-900 dark:text-white">
-                    {previewTemplate.name}
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {previewTemplate.description}
-                  </p>
-                </div>
-              </div>
+            {/* Scrollable Portal Card Preview */}
+            <div className="p-4 overflow-y-auto flex-1">
+              <div className="rounded-2xl border border-slate-700/70 bg-[#0F1B2E] overflow-hidden shadow-xl">
+                <PortalHeaderBanner
+                  subtitle={previewTemplate.bannerSubtitle}
+                  title={previewTemplate.name}
+                  category={previewTemplate.category}
+                  primaryColor={previewTemplate.primaryColor}
+                />
 
-              {/* Meta Bar */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">UID ফরম্যাট</span>
-                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
-                    {previewTemplate.uidConfig.formatPattern}
-                  </span>
-                </div>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">মোট ফিল্ড</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
-                    {previewTemplate.fields.length}টি
-                  </span>
-                </div>
-              </div>
+                <div className="p-5 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {previewTemplate.fields.map((field) => (
+                      <PreviewFieldMock key={field.id} field={field} />
+                    ))}
+                  </div>
 
-              {/* Fields Layout */}
-              <div className="space-y-3">
-                <h5 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  ফর্মের ফিল্ড লেআউট
-                </h5>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {previewTemplate.fields.map((field) => (
-                    <PreviewFieldMock key={field.id} field={field} />
-                  ))}
-                </div>
-              </div>
-
-              {/* Submit Button & Success Message Preview */}
-              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">সাবমিট বাটনের লেখা:</span>
-                  <span
-                    className="px-4 py-1.5 rounded-lg text-xs font-medium text-white"
-                    style={{ backgroundColor: previewTemplate.primaryColor }}
-                  >
-                    {previewTemplate.buttonLabel}
-                  </span>
-                </div>
-                <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
-                  <strong>সফল বার্তা:</strong> {previewTemplate.successMessage}
+                  <div className="pt-2">
+                    <div
+                      style={{ backgroundColor: previewTemplate.primaryColor }}
+                      className="w-full h-12 rounded-xl flex items-center justify-center gap-2 text-white text-sm font-semibold shadow-lg"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      {previewTemplate.buttonLabel}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Modal Footer Actions */}
-            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end gap-2.5 shrink-0">
+            {/* Modal Footer */}
+            <div className="px-5 py-3.5 border-t border-slate-800 bg-[#0C1628] flex items-center justify-between gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setPreviewTemplate(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="px-4 py-2 rounded-xl border border-slate-700 text-xs font-medium text-slate-200 hover:bg-slate-800"
               >
                 বন্ধ করুন
               </button>
@@ -307,7 +358,8 @@ export function TemplatesView({ onUseTemplate, onCreateBlank }: TemplatesViewPro
                   setPreviewTemplate(null);
                   onUseTemplate(chosen);
                 }}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium transition-colors"
+                style={{ backgroundColor: previewTemplate.primaryColor }}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl hover:opacity-95 text-white text-xs font-semibold transition-opacity"
               >
                 এই টেমপ্লেট ব্যবহার করুন
                 <ArrowRight className="w-4 h-4" />

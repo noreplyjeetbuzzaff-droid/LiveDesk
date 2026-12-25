@@ -44,10 +44,18 @@ export const FIELD_PALETTE: FieldPaletteItem[] = [
   },
   {
     type: 'password',
-    labelBn: 'পাসওয়ার্ড',
-    descriptionBn: 'সার্ভারে হ্যাশড সংরক্ষণ',
-    defaultLabel: 'পাসওয়ার্ড',
+    labelBn: 'পাসওয়ার্ড / নতুন পাসওয়ার্ড',
+    descriptionBn: 'চোখ আইকনসহ সুরক্ষিত পাসওয়ার্ড ইনপুট',
+    defaultLabel: 'নতুন পাসওয়ার্ড',
     defaultPlaceholder: 'কমপক্ষে ৬ অক্ষর',
+    category: 'basic',
+  },
+  {
+    type: 'confirm_password',
+    labelBn: 'কনফার্ম পাসওয়ার্ড',
+    descriptionBn: 'নতুন পাসওয়ার্ডের সাথে হুবহু মিল যাচাই',
+    defaultLabel: 'কনফার্ম পাসওয়ার্ড',
+    defaultPlaceholder: 'পাসওয়ার্ডটি পুনরায় লিখুন',
     category: 'basic',
   },
   {
@@ -172,6 +180,22 @@ export function createDefaultField(type: FieldType, existingFields: FormField[] 
       helpText: 'নিশ্চিত করার জন্য উপরের আইডিটি হুবহু লিখুন।',
     };
   }
+  if (type === 'password') {
+    base.validation = { minLength: 6 };
+    base.design = {
+      width: 'half',
+      helpText: 'কমপক্ষে ৬ অক্ষরের নিরাপদ পাসওয়ার্ড দিন।',
+    };
+  }
+  if (type === 'confirm_password') {
+    const lastPwd = [...existingFields].reverse().find((f) => f.type === 'password');
+    base.matchFieldId = lastPwd?.id || '';
+    base.required = true;
+    base.design = {
+      width: 'half',
+      helpText: 'নিশ্চিত করার জন্য উপরের পাসওয়ার্ডটি হুবহু লিখুন।',
+    };
+  }
   if (type === 'file') {
     base.validation = { maxFileSizeMB: 5, allowedFileTypes: ['.pdf', '.doc', '.docx'] };
   }
@@ -187,6 +211,7 @@ export interface FormTemplate {
   category: string;
   description: string;
   primaryColor: string;
+  headerStyle?: 'portal' | 'bar' | 'solid' | 'soft';
   buttonLabel: string;
   bannerSubtitle: string;
   successMessage: string;
@@ -200,7 +225,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'পণ্য অর্ডার ফর্ম',
     category: 'ই-কমার্স ও অর্ডার',
     description: 'Order ID, Confirm UID যাচাই, ডেলিভারি ঠিকানা ও পেমেন্ট স্ক্রিনশটসহ সম্পূর্ণ অর্ডার ফর্ম।',
-    primaryColor: '#0F766E',
+    primaryColor: '#1D6FD8',
+    headerStyle: 'portal',
     buttonLabel: 'অর্ডার নিশ্চিত করুন',
     bannerSubtitle: 'নির্ভুল তথ্য দিয়ে দ্রুত অর্ডার সম্পন্ন করুন',
     successMessage: 'আপনার অর্ডারটি সফলভাবে গৃহীত হয়েছে! অর্ডার আইডিটি সংরক্ষণ করুন।',
@@ -297,7 +323,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'গ্রাহক নিবন্ধন ফর্ম',
     category: 'সদস্য ও গ্রাহক',
     description: 'Customer ID, ইমেইল, মোবাইল নম্বর, পাসওয়ার্ড (সার্ভারে হ্যাশড) এবং প্রোফাইল ছবি।',
-    primaryColor: '#0369A1',
+    primaryColor: '#0284C7',
+    headerStyle: 'portal',
     buttonLabel: 'নিবন্ধন সম্পন্ন করুন',
     bannerSubtitle: 'নতুন গ্রাহক অ্যাকাউন্ট তৈরি করতে নিচের তথ্য দিন',
     successMessage: 'আপনার নিবন্ধন সফল হয়েছে! আপনার Customer ID সংরক্ষণ করুন।',
@@ -364,11 +391,20 @@ export const FORM_TEMPLATES: FormTemplate[] = [
       {
         id: 'fld_password',
         type: 'password',
-        label: 'পাসওয়ার্ড সেট করুন',
+        label: 'নতুন পাসওয়ার্ড',
         placeholder: 'কমপক্ষে ৬ অক্ষর',
         required: true,
         validation: { minLength: 6 },
-        design: { width: 'half', helpText: 'নিরাপত্তার জন্য সার্ভারে এনক্রিপ্টেড থাকে' },
+        design: { width: 'half', helpText: 'নিরাপদ পাসওয়ার্ড সেট করুন' },
+      },
+      {
+        id: 'fld_confirm_password',
+        type: 'confirm_password',
+        label: 'কনফার্ম পাসওয়ার্ড',
+        placeholder: 'পাসওয়ার্ডটি পুনরায় লিখুন',
+        required: true,
+        matchFieldId: 'fld_password',
+        design: { width: 'half', helpText: 'উপরের নতুন পাসওয়ার্ডটি হুবহু লিখুন' },
       },
       {
         id: 'fld_terms',
@@ -385,7 +421,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'চাকরির আবেদন ফর্ম',
     category: 'নিয়োগ ও এইচআর',
     description: 'Application ID, শিক্ষাগত যোগ্যতা, অভিজ্ঞতা এবং সিভি ফাইল আপলোড।',
-    primaryColor: '#334155',
+    primaryColor: '#2563EB',
+    headerStyle: 'portal',
     buttonLabel: 'আবেদন জমা দিন',
     bannerSubtitle: 'যোগ্য প্রার্থীরা প্রয়োজনীয় তথ্য ও সিভি সংযুক্ত করে আবেদন করুন',
     successMessage: 'আপনার আবেদন সফলভাবে জমা হয়েছে। Application ID সংরক্ষণ করুন।',
@@ -472,7 +509,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'সার্ভিস বুকিং ফর্ম',
     category: 'সার্ভিস ও সাপোর্ট',
     description: 'বুকিং আইডি, সার্ভিসের ধরন, পছন্দের তারিখ ও বিস্তারিত সমস্যার বিবরণ।',
-    primaryColor: '#047857',
+    primaryColor: '#0D9488',
+    headerStyle: 'portal',
     buttonLabel: 'বুকিং নিশ্চিত করুন',
     bannerSubtitle: 'আপনার প্রয়োজনীয় সার্ভিস ও সময় নির্বাচন করুন',
     successMessage: 'আপনার সার্ভিস বুকিং নিশ্চিত হয়েছে! আমাদের টিম শীঘ্রই যোগাযোগ করবে।',
@@ -515,7 +553,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'ইভেন্ট রেজিস্ট্রেশন ফর্ম',
     category: 'ইভেন্ট ও সেমিনার',
     description: 'টিকেট আইডি, অংশগ্রহণকারীর তথ্য, সেশন পছন্দ এবং টি-শার্ট সাইজ।',
-    primaryColor: '#B45309',
+    primaryColor: '#1D4ED8',
+    headerStyle: 'portal',
     buttonLabel: 'টিকেট বুক করুন',
     bannerSubtitle: 'আসন্ন কর্মশালা ও সেমিনারে আসন নিশ্চিত করুন',
     successMessage: 'অভিনন্দন! আপনার ইভেন্ট রেজিস্ট্রেশন সম্পন্ন হয়েছে।',
@@ -564,7 +603,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'গ্রাহক মতামত ফর্ম',
     category: 'ফিডব্যাক ও জরিপ',
     description: 'সেবার মান মূল্যায়ন এবং বিস্তারিত মতামত সংগ্রহের পরিচ্ছন্ন ফর্ম।',
-    primaryColor: '#4338CA',
+    primaryColor: '#4F46E5',
+    headerStyle: 'portal',
     buttonLabel: 'মতামত পাঠান',
     bannerSubtitle: 'আপনার মূল্যবান মতামত আমাদের সেবা আরও উন্নত করতে সাহায্য করে',
     successMessage: 'আপনার মতামত দেওয়ার জন্য আন্তরিক ধন্যবাদ!',
@@ -604,7 +644,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'কোর্স ও প্রশিক্ষণ ভর্তি ফর্ম',
     category: 'শিক্ষা ও প্রশিক্ষণ',
     description: 'Student ID, ব্যাচ ও কোর্স নির্বাচন, শিক্ষাগত যোগ্যতা এবং ভর্তি ফি পেমেন্ট স্ক্রিনশট।',
-    primaryColor: '#0E7490',
+    primaryColor: '#0891B2',
+    headerStyle: 'portal',
     buttonLabel: 'ভর্তি আবেদন জমা দিন',
     bannerSubtitle: 'দক্ষতা উন্নয়ন কোর্সে ভর্তি হতে সঠিক তথ্য প্রদান করুন',
     successMessage: 'অভিনন্দন! আপনার কোর্স ভর্তির আবেদন সফলভাবে গ্রহণ করা হয়েছে।',
@@ -692,6 +733,7 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     category: 'স্বাস্থ্য ও চিকিৎসা',
     description: 'রোগীর সিরিয়াল আইডি, বিভাগ, ডাক্তার, পছন্দের তারিখ ও সমস্যার সংক্ষিপ্ত বিবরণ।',
     primaryColor: '#0F766E',
+    headerStyle: 'portal',
     buttonLabel: 'সিরিয়াল নিশ্চিত করুন',
     bannerSubtitle: 'বিশেষজ্ঞ চিকিৎসকের পরামর্শের জন্য অনলাইন সিরিয়াল নিন',
     successMessage: 'আপনার অ্যাপয়েন্টমেন্ট অনুরোধ গৃহীত হয়েছে! সিরিয়াল নম্বর সংরক্ষণ করুন।',
@@ -778,7 +820,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'ডিলার ও এজেন্ট আবেদন ফর্ম',
     category: 'ব্যবসা ও পার্টনারশিপ',
     description: 'ডিলার আইডি, প্রতিষ্ঠানের তথ্য, ট্রেড লাইসেন্স/এনআইডি আপলোড এবং এলাকাভিত্তিক আবেদন।',
-    primaryColor: '#1E3A8A',
+    primaryColor: '#1E40AF',
+    headerStyle: 'portal',
     buttonLabel: 'ডিলারশিপ আবেদন পাঠান',
     bannerSubtitle: 'আপনার জেলা বা থানায় আমাদের অনুমোদিত পার্টনার হতে আবেদন করুন',
     successMessage: 'ধন্যবাদ! আপনার ডিলারশিপ আবেদনটি যাচাইয়ের জন্য সফলভাবে জমা হয়েছে।',
@@ -873,7 +916,8 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     name: 'পেমেন্ট ও পাসওয়ার্ড যাচাই ফর্ম',
     category: 'ই-কমার্স ও অর্ডার',
     description: 'Order ID, ভেরিফিকেশন পাসওয়ার্ড/পিন ম্যাচিং, ট্রানজেকশন আইডি ও পেমেন্ট স্ক্রিনশটসহ নিরাপদ যাচাই ফর্ম।',
-    primaryColor: '#7C2D12',
+    primaryColor: '#1D6FD8',
+    headerStyle: 'portal',
     buttonLabel: 'অর্ডার ও পেমেন্ট কনফার্ম করুন',
     bannerSubtitle: 'অর্ডার নিশ্চিত করতে আপনার ভেরিফিকেশন পিন ও পেমেন্ট তথ্য দিন',
     successMessage: 'ধন্যবাদ! আপনার অর্ডার ও পেমেন্ট তথ্য কনফার্মেশনের জন্য সফলভাবে গ্রহণ করা হয়েছে।',
@@ -940,11 +984,20 @@ export const FORM_TEMPLATES: FormTemplate[] = [
       {
         id: 'fld_pay_pin',
         type: 'password',
-        label: 'অর্ডার ভেরিফিকেশন পাসওয়ার্ড / পিন',
-        placeholder: 'অ্যাডমিন প্রদত্ত পিন/পাসওয়ার্ড লিখুন',
+        label: 'নতুন পাসওয়ার্ড / ভেরিফিকেশন পিন',
+        placeholder: 'কমপক্ষে ৪ অক্ষর বা পিন লিখুন',
         required: true,
         validation: { minLength: 4 },
         design: { width: 'half', helpText: 'অ্যাডমিন প্যানেলে মিলিয়ে অর্ডার কনফার্ম করা হবে' },
+      },
+      {
+        id: 'fld_pay_pin_confirm',
+        type: 'confirm_password',
+        label: 'কনফার্ম পাসওয়ার্ড / পিন',
+        placeholder: 'পাসওয়ার্ডটি পুনরায় লিখুন',
+        required: true,
+        matchFieldId: 'fld_pay_pin',
+        design: { width: 'half', helpText: 'নিশ্চিত করার জন্য উপরের পাসওয়ার্ডটি হুবহু লিখুন' },
       },
       {
         id: 'fld_pay_amount',

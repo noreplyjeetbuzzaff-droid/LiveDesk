@@ -1,15 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
+  Eye,
+  EyeOff,
   FileText,
+  Hash,
   Image as ImageIcon,
+  KeyRound,
   Lock,
+  Mail,
+  MapPin,
   Moon,
+  Phone,
   RefreshCw,
+  ShieldCheck,
   Sun,
+  Type,
   Upload,
+  User as UserIcon,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -30,6 +42,7 @@ import type {
   SubmissionFieldValue,
 } from '../types/form';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { PortalHeaderBanner } from './PortalHeaderBanner';
 import { Submit3DModal, type SubmitStage } from './Submit3DModal';
 import { Upgrading3DScene } from './Upgrading3DScene';
 
@@ -39,6 +52,25 @@ interface PublicFormViewProps {
   darkMode: boolean;
   onToggleTheme: () => void;
   onSignIn: () => Promise<void>;
+}
+
+function getFieldLeadingIcon(field: FormField) {
+  const lbl = (field.label || '').toLowerCase();
+  if (field.type === 'mobile') return Phone;
+  if (field.type === 'email') return Mail;
+  if (field.type === 'auto_id') return KeyRound;
+  if (field.type === 'confirm_id' || field.type === 'confirm_password') return ShieldCheck;
+  if (field.type === 'password') return Lock;
+  if (field.type === 'date') return Calendar;
+  if (field.type === 'number') {
+    if (lbl.includes('টাকা') || lbl.includes('ব্যালেন্স') || lbl.includes('ফি') || lbl.includes('মূল্য') || lbl.includes('amount')) {
+      return Wallet;
+    }
+    return Hash;
+  }
+  if (field.type === 'text' && (lbl.includes('নাম') || lbl.includes('name'))) return UserIcon;
+  if (field.type === 'textarea' && lbl.includes('ঠিকানা')) return MapPin;
+  return Type;
 }
 
 function compressImageToDataUrl(file: File, maxDim = 640, quality = 0.65): Promise<string | undefined> {
@@ -83,6 +115,7 @@ export function PublicFormView({
     Record<string, { uid: string; signature: string; issuedAt: number }>
   >({});
   const [uidLoading, setUidLoading] = useState<Record<string, boolean>>({});
+  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -94,7 +127,7 @@ export function PublicFormView({
     dateTime: string;
     message: string;
   } | null>(null);
-  const [copiedUid, setCopiedUid] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const fetchUidForField = useCallback(async (targetForm: DynamicForm, field: FormField) => {
     setUidLoading((prev) => ({ ...prev, [field.id]: true }));
@@ -187,11 +220,11 @@ export function PublicFormView({
     setFieldValue(field.id, meta);
   };
 
-  const handleCopyText = async (txt: string) => {
+  const handleCopyText = async (txt: string, key = 'receipt') => {
     try {
       await navigator.clipboard.writeText(txt);
-      setCopiedUid(true);
-      setTimeout(() => setCopiedUid(false), 1800);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 1800);
     } catch {
       // silent fallback
     }
@@ -229,7 +262,6 @@ export function PublicFormView({
         return;
       }
 
-      // If form has no explicit auto_id field but UID config is enabled, fetch one (with static fallback)
       let finalUidValue = serverCheck.uidValue;
       let finalUidSignature = serverCheck.uidSignature;
       if (!finalUidValue && form.uidConfig?.enabled) {
@@ -256,7 +288,6 @@ export function PublicFormView({
         submittedByUid: currentUser?.uid,
       });
 
-      // Automatically forward submission to Google Sheets via Apps Script (short safe await)
       setSubmitStage('syncing');
       const sheetTitle = (form.sheetConfig?.sheetTitle || form.name || 'Orders').slice(0, 80);
       await Promise.race([
@@ -285,7 +316,6 @@ export function PublicFormView({
         new Promise((resolve) => window.setTimeout(resolve, 4500)),
       ]);
 
-      // Keep the 3D spinner popup visible briefly so the submission feedback feels crisp & smooth
       const elapsed = Date.now() - startedAt;
       if (elapsed < 1200) {
         await new Promise((resolve) => window.setTimeout(resolve, 1200 - elapsed));
@@ -303,7 +333,7 @@ export function PublicFormView({
       setGlobalError(
         msg.includes('permission')
           ? 'এই ফর্মে বর্তমানে ডাটা জমা দেওয়ার অনুমতি নেই (ফর্মটি বন্ধ বা প্রাইভেট হতে পারে)।'
-          : `ফর্ম জমা দিতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।`,
+          : 'ফর্ম জমা দিতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।',
       );
     } finally {
       setSubmitting(false);
@@ -316,6 +346,7 @@ export function PublicFormView({
     setUidTokens({});
     setErrors({});
     setGlobalError(null);
+    setVisiblePasswords({});
     setIdempotencyKey(`idk_${Date.now()}_${generateSafeSlug(10)}`);
     if (form) {
       const autoFields = form.fields.filter((f) => f.type === 'auto_id');
@@ -325,40 +356,79 @@ export function PublicFormView({
     }
   };
 
-  const maxWidthClass =
-    form?.design.layoutWidth === 'narrow'
-      ? 'max-w-xl'
-      : form?.design.layoutWidth === 'wide'
-      ? 'max-w-4xl'
-      : 'max-w-2xl';
+  // Default to the sleek portal look matching the user's reference screenshot
+  const isPortal = (form?.design.headerStyle || 'portal') === 'portal';
+  const accent = form?.design.primaryColor || '#1D6FD8';
+  const maxWidthClass = isPortal
+    ? form?.design.layoutWidth === 'wide'
+      ? 'max-w-2xl'
+      : 'max-w-md sm:max-w-lg'
+    : form?.design.layoutWidth === 'narrow'
+    ? 'max-w-xl'
+    : form?.design.layoutWidth === 'wide'
+    ? 'max-w-4xl'
+    : 'max-w-2xl';
+
+  const inputBaseClass = isPortal
+    ? 'bg-[#1B273A] text-white placeholder:text-slate-400 border-slate-700/80 focus:border-blue-500 focus:ring-blue-500/20'
+    : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 border-slate-200 dark:border-slate-700 focus:border-blue-600 focus:ring-blue-600/20';
+
+  const labelClass = isPortal
+    ? 'block text-[13px] font-medium text-slate-100 mb-1.5'
+    : 'block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5';
+
+  const iconTintClass = isPortal ? 'text-slate-400' : 'text-slate-400 dark:text-slate-500';
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col">
-      {/* Minimal Form-Only Header (no admin or dashboard links) */}
-      <div className="w-full px-4 sm:px-6 pt-4">
-        <div className={`mx-auto ${maxWidthClass} flex items-center justify-end`}>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-          >
-            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            {darkMode ? 'লাইট' : 'ডার্ক'}
-          </button>
-        </div>
-      </div>
+    <div
+      className={`min-h-screen overflow-x-hidden flex flex-col ${
+        isPortal
+          ? 'bg-[#081020] text-slate-100'
+          : 'bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100'
+      }`}
+    >
+      {/* Subtle ambient glow on portal theme */}
+      {isPortal && (
+        <div
+          aria-hidden="true"
+          style={{
+            background: `radial-gradient(ellipse 65% 40% at 50% 0%, ${accent}26, transparent 70%)`,
+          }}
+          className="pointer-events-none fixed inset-x-0 top-0 h-80 z-0"
+        />
+      )}
 
-      <main className="flex-1 px-4 sm:px-6 py-8 sm:py-12">
-        <div className={`mx-auto ${maxWidthClass}`}>
+      {/* Minimal Theme Switch only when not locked to dark portal card */}
+      {!isPortal && !loading && form && (
+        <div className="w-full px-4 sm:px-6 pt-4 relative z-10">
+          <div className={`mx-auto ${maxWidthClass} flex items-center justify-end`}>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {darkMode ? 'লাইট' : 'ডার্ক'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="relative z-10 flex-1 px-3 sm:px-6 py-4 sm:py-10 flex flex-col justify-start sm:justify-center">
+        <div className={`mx-auto w-full ${maxWidthClass}`}>
           {loading ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 space-y-4 animate-pulse">
-              <div className="h-6 bg-slate-200 dark:bg-slate-800 rounded w-1/2" />
-              <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-3/4" />
-              <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded" />
-              <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded" />
+            <div className="bg-[#0F1B2E] border border-slate-800 rounded-2xl overflow-hidden shadow-2xl animate-pulse">
+              <div className="h-28 bg-slate-800/80" />
+              <div className="p-6 space-y-4">
+                <div className="h-4 bg-slate-800 rounded w-1/3" />
+                <div className="h-12 bg-slate-800/80 rounded-xl" />
+                <div className="h-4 bg-slate-800 rounded w-1/3" />
+                <div className="h-12 bg-slate-800/80 rounded-xl" />
+                <div className="h-12 bg-blue-900/50 rounded-xl mt-6" />
+              </div>
             </div>
           ) : reason === 'auth_required' ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-5">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 sm:p-10 text-center space-y-5">
               <div className="w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
                 <Lock className="w-6 h-6" />
               </div>
@@ -389,42 +459,71 @@ export function PublicFormView({
               </div>
             </div>
           ) : submittedReceipt ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-              <div
-                className="h-1.5 w-full"
-                style={{ backgroundColor: form.design.primaryColor || '#0F766E' }}
-              />
-              <div className="p-8 sm:p-10 text-center space-y-6">
-                <div className="w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-8 h-8" />
+            <div
+              className={`rounded-2xl overflow-hidden border shadow-2xl ${
+                isPortal
+                  ? 'bg-[#0F1B2E] border-slate-700/70'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              {isPortal ? (
+                <PortalHeaderBanner
+                  subtitle={form.design.bannerSubtitle || form.category || 'Order Confirmation'}
+                  title={form.title}
+                  category={form.category}
+                  primaryColor={accent}
+                  logoUrl={form.design.headerLogoUrl}
+                  compact
+                />
+              ) : (
+                <div className="h-1.5 w-full" style={{ backgroundColor: accent }} />
+              )}
+
+              <div className="p-6 sm:p-10 text-center space-y-6">
+                <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/30">
+                  <CheckCircle2 className="w-9 h-9" />
                 </div>
                 <div className="space-y-2">
-                  <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-                    সফলভাবে জমা হয়েছে!
+                  <h1 className={`text-2xl font-bold ${isPortal ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                    অর্ডার কনফার্মেশনের জন্য গৃহীত হয়েছে!
                   </h1>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                  <p className={`text-sm max-w-md mx-auto leading-relaxed ${isPortal ? 'text-slate-300' : 'text-slate-600 dark:text-slate-400'}`}>
                     {submittedReceipt.message}
                   </p>
                 </div>
 
-                <div className="max-w-sm mx-auto rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-5 space-y-2">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                <div
+                  className={`max-w-sm mx-auto rounded-xl border p-5 space-y-2 ${
+                    isPortal
+                      ? 'bg-[#1B273A] border-slate-700/80'
+                      : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <p className={`text-xs ${isPortal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
                     আপনার ইউনিক আইডি / অর্ডার নম্বর
                   </p>
                   <div className="flex items-center justify-center gap-2">
-                    <span className="text-lg font-mono font-semibold text-teal-700 dark:text-teal-300">
+                    <span className={`text-lg font-mono font-semibold ${isPortal ? 'text-emerald-400' : 'text-teal-700 dark:text-teal-300'}`}>
                       {submittedReceipt.uidValue}
                     </span>
                     <button
                       type="button"
-                      onClick={() => handleCopyText(submittedReceipt.uidValue)}
-                      className="p-1.5 rounded-md border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700"
+                      onClick={() => handleCopyText(submittedReceipt.uidValue, 'receipt')}
+                      className={`p-1.5 rounded-lg border ${
+                        isPortal
+                          ? 'border-slate-600 text-slate-200 hover:bg-slate-700'
+                          : 'border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700'
+                      }`}
                       title="কপি করুন"
                     >
-                      {copiedUid ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedKey === 'receipt' ? (
+                        <Check className="w-4 h-4 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums pt-1">
+                  <p className={`text-xs tabular-nums pt-1 ${isPortal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
                     সময়: {submittedReceipt.dateTime}
                   </p>
                 </div>
@@ -432,7 +531,11 @@ export function PublicFormView({
                 <button
                   type="button"
                   onClick={handleResetForAnother}
-                  className="px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  className={`px-6 py-3 rounded-xl border text-sm font-medium transition-colors ${
+                    isPortal
+                      ? 'border-slate-600 text-slate-200 hover:bg-slate-800'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
                 >
                   আরেকটি ফর্ম পূরণ করুন
                 </button>
@@ -442,12 +545,29 @@ export function PublicFormView({
             <form
               onSubmit={handleSubmit}
               noValidate
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+              className={`rounded-2xl overflow-hidden border shadow-2xl ${
+                isPortal
+                  ? 'bg-[#0F1B2E] border-slate-700/70'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+              }`}
             >
+              {/* Customizable Header */}
               {(() => {
-                const accent = form.design.primaryColor || '#0F766E';
-                const hStyle = form.design.headerStyle || 'bar';
+                const hStyle = form.design.headerStyle || 'portal';
                 const isCenter = form.design.headerAlign === 'center';
+                if (hStyle === 'portal') {
+                  return (
+                    <PortalHeaderBanner
+                      subtitle={form.design.bannerSubtitle || form.category || 'Fast Service Portal'}
+                      title={form.title}
+                      description={form.description}
+                      category={form.category}
+                      primaryColor={accent}
+                      logoUrl={form.design.headerLogoUrl}
+                      align={form.design.headerAlign || 'left'}
+                    />
+                  );
+                }
                 const solidBg = hStyle === 'solid';
                 const softBg = hStyle === 'soft';
                 return (
@@ -463,7 +583,7 @@ export function PublicFormView({
                           ? { backgroundColor: `${accent}14` }
                           : undefined
                       }
-                      className={`p-6 sm:p-8 border-b border-slate-100 dark:border-slate-800 space-y-2.5 ${
+                      className={`p-5 sm:p-7 border-b border-slate-100 dark:border-slate-800 space-y-2 ${
                         isCenter ? 'text-center' : 'text-left'
                       }`}
                     >
@@ -471,31 +591,17 @@ export function PublicFormView({
                         <img
                           src={form.design.headerLogoUrl}
                           alt={form.title}
-                          className={`h-14 w-auto object-contain rounded-lg ${
-                            isCenter ? 'mx-auto' : ''
-                          }`}
+                          className={`h-14 w-auto object-contain rounded-lg ${isCenter ? 'mx-auto' : ''}`}
                         />
                       )}
-                      <p
-                        className={`text-xs font-medium ${
-                          solidBg ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
+                      <p className={`text-xs font-medium ${solidBg ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'}`}>
                         {form.design.bannerSubtitle || form.category || 'অনলাইন ফর্ম'}
                       </p>
-                      <h1
-                        className={`text-2xl sm:text-3xl font-bold leading-tight ${
-                          solidBg ? 'text-white' : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
+                      <h1 className={`text-xl sm:text-2xl font-bold leading-tight ${solidBg ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
                         {form.title}
                       </h1>
                       {form.description && (
-                        <p
-                          className={`text-sm leading-relaxed pt-1 ${
-                            solidBg ? 'text-white/90' : 'text-slate-600 dark:text-slate-400'
-                          }`}
-                        >
+                        <p className={`text-xs sm:text-sm leading-relaxed pt-0.5 ${solidBg ? 'text-white/90' : 'text-slate-600 dark:text-slate-400'}`}>
                           {form.description}
                         </p>
                       )}
@@ -504,81 +610,98 @@ export function PublicFormView({
                 );
               })()}
 
-              <div className="p-6 sm:p-8 space-y-6">
+              {/* Form Body */}
+              <div className="p-5 sm:p-7 space-y-5">
                 {globalError && (
-                  <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-sm text-red-700 dark:text-red-300">
+                  <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs sm:text-sm text-rose-200 dark:text-rose-200">
                     {globalError}
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className={`grid grid-cols-1 ${isPortal ? 'sm:grid-cols-2' : 'md:grid-cols-2'} gap-4 sm:gap-5`}>
                   {form.fields.map((field) => {
                     const err = errors[field.id];
                     const val = values[field.id];
                     const isFileMeta =
                       val && typeof val === 'object' && !Array.isArray(val) && val.__kind === 'file';
+                    const LeadingIcon = getFieldLeadingIcon(field);
+                    const isWide = isPortal || field.design?.width === 'full';
+                    const isPasswordType = field.type === 'password' || field.type === 'confirm_password';
+                    const showPwd = Boolean(visiblePasswords[field.id]);
 
                     return (
-                      <div
-                        key={field.id}
-                        className={field.design?.width === 'full' ? 'md:col-span-2' : ''}
-                      >
+                      <div key={field.id} className={isWide ? 'sm:col-span-2' : ''}>
                         {!(field.type === 'checkbox' && (!field.options || field.options.length === 0)) && (
-                          <label
-                            htmlFor={field.id}
-                            className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5"
-                          >
+                          <label htmlFor={field.id} className={labelClass}>
                             {field.label}
-                            {field.required && <span className="text-red-500 ml-1">*</span>}
+                            {field.required && <span className="text-rose-400 ml-1">*</span>}
                           </label>
                         )}
 
                         {field.type === 'auto_id' ? (
                           <div className="flex items-center gap-2">
-                            <input
-                              id={field.id}
-                              type="text"
-                              readOnly
-                              value={typeof val === 'string' ? val : ''}
-                              placeholder={uidLoading[field.id] ? 'তৈরি হচ্ছে...' : 'সার্ভার থেকে তৈরি হবে'}
-                              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm font-mono font-semibold rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200 focus:outline-none"
-                            />
+                            <div className="relative flex-1 min-w-0">
+                              <KeyRound className={`w-4 h-4 ${iconTintClass} absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none`} />
+                              <input
+                                id={field.id}
+                                type="text"
+                                readOnly
+                                value={typeof val === 'string' ? val : ''}
+                                placeholder={uidLoading[field.id] ? 'তৈরি হচ্ছে...' : 'সার্ভার থেকে তৈরি হবে'}
+                                className={`w-full h-12 pl-10 pr-3 text-[15px] sm:text-sm font-mono font-semibold rounded-xl border focus:outline-none ${
+                                  isPortal
+                                    ? 'bg-[#1B273A] border-slate-700/80 text-emerald-400 placeholder:text-slate-400'
+                                    : 'bg-teal-50/50 dark:bg-teal-950/30 border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-200'
+                                }`}
+                              />
+                            </div>
                             {typeof val === 'string' && val && (
                               <button
                                 type="button"
-                                onClick={() => handleCopyText(val)}
-                                title="UID কপি করুন"
-                                className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                onClick={() => handleCopyText(val, field.id)}
+                                title="কপি করুন"
+                                className={`w-11 h-12 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                                  isPortal
+                                    ? 'bg-[#1B273A] border-slate-700/80 text-slate-200 hover:bg-slate-700/70'
+                                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
                               >
-                                <Copy className="w-4 h-4" />
+                                {copiedKey === field.id ? (
+                                  <Check className="w-4 h-4 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-4 h-4" />
+                                )}
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => fetchUidForField(form, field)}
                               disabled={uidLoading[field.id]}
-                              title="নতুন ইউনিক আইডি নিন"
-                              className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                              title="নতুন আইডি তৈরি করুন"
+                              className={`w-11 h-12 rounded-xl border flex items-center justify-center shrink-0 transition-colors disabled:opacity-50 ${
+                                isPortal
+                                  ? 'bg-[#1B273A] border-slate-700/80 text-slate-200 hover:bg-slate-700/70'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
                             >
-                              <RefreshCw
-                                className={`w-4 h-4 ${uidLoading[field.id] ? 'animate-spin' : ''}`}
-                              />
+                              <RefreshCw className={`w-4 h-4 ${uidLoading[field.id] ? 'animate-spin' : ''}`} />
                             </button>
                           </div>
                         ) : field.type === 'confirm_id' ? (
                           <div className="space-y-1">
-                            <input
-                              id={field.id}
-                              type="text"
-                              value={typeof val === 'string' ? val : ''}
-                              onChange={(e) => setFieldValue(field.id, e.target.value)}
-                              placeholder={field.placeholder || 'উপরের UID পুনরায় লিখুন'}
-                              className={`w-full px-3.5 py-2.5 text-sm font-mono rounded-lg border bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${
-                                err
-                                  ? 'border-red-400 focus:ring-red-500/20'
-                                  : 'border-slate-200 dark:border-slate-700 focus:border-teal-600 focus:ring-teal-600/20'
-                              }`}
-                            />
+                            <div className="relative">
+                              <ShieldCheck className={`w-4 h-4 ${iconTintClass} absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none`} />
+                              <input
+                                id={field.id}
+                                type="text"
+                                value={typeof val === 'string' ? val : ''}
+                                onChange={(e) => setFieldValue(field.id, e.target.value)}
+                                placeholder={field.placeholder || 'উপরের আইডিটি পুনরায় লিখুন'}
+                                className={`w-full h-12 pl-10 pr-4 text-[15px] sm:text-sm font-mono rounded-xl border focus:outline-none focus:ring-2 ${
+                                  err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
+                                }`}
+                              />
+                            </div>
                             {(() => {
                               const target = field.matchFieldId
                                 ? form.fields.find((f) => f.id === field.matchFieldId)
@@ -589,16 +712,60 @@ export function PublicFormView({
                               if (typeof val === 'string' && val.trim() && expected) {
                                 const matched = val.trim() === expected;
                                 return (
-                                  <p
-                                    className={`text-xs font-medium ${
-                                      matched
-                                        ? 'text-emerald-700 dark:text-emerald-400'
-                                        : 'text-amber-700 dark:text-amber-400'
-                                    }`}
-                                  >
-                                    {matched
-                                      ? 'UID সঠিকভাবে মিলেছে'
-                                      : 'এখনো উপরের UID-এর সাথে মিলেনি'}
+                                  <p className={`text-xs font-medium ${matched ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                    {matched ? 'আইডি সঠিকভাবে মিলেছে' : 'এখনো উপরের আইডির সাথে মিলেনি'}
+                                  </p>
+                                );
+                              }
+                              return null;
+                            })()}
+                          </div>
+                        ) : isPasswordType ? (
+                          <div className="space-y-1">
+                            <div className="relative">
+                              <LeadingIcon className={`w-4 h-4 ${iconTintClass} absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none`} />
+                              <input
+                                id={field.id}
+                                type={showPwd ? 'text' : 'password'}
+                                value={typeof val === 'string' ? val : ''}
+                                onChange={(e) => setFieldValue(field.id, e.target.value)}
+                                placeholder={
+                                  field.placeholder ||
+                                  (field.type === 'confirm_password'
+                                    ? 'পাসওয়ার্ডটি পুনরায় লিখুন'
+                                    : 'কমপক্ষে ৬ অক্ষর')
+                                }
+                                autoComplete="new-password"
+                                className={`w-full h-12 pl-10 pr-12 text-[15px] sm:text-sm rounded-xl border focus:outline-none focus:ring-2 ${
+                                  err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVisiblePasswords((prev) => ({
+                                    ...prev,
+                                    [field.id]: !prev[field.id],
+                                  }))
+                                }
+                                aria-label={showPwd ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-200 transition-colors"
+                              >
+                                {showPwd ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                              </button>
+                            </div>
+                            {field.type === 'confirm_password' && (() => {
+                              const target = field.matchFieldId
+                                ? form.fields.find((f) => f.id === field.matchFieldId)
+                                : form.fields.filter((f) => f.type === 'password').slice(-1)[0];
+                              const expected = target && typeof values[target.id] === 'string'
+                                ? (values[target.id] as string).trim()
+                                : '';
+                              if (typeof val === 'string' && val.trim() && expected) {
+                                const matched = val.trim() === expected;
+                                return (
+                                  <p className={`text-xs font-medium ${matched ? 'text-emerald-400' : 'text-amber-400'}`}>
+                                    {matched ? 'পাসওয়ার্ড সঠিকভাবে মিলেছে' : 'নতুন পাসওয়ার্ডের সাথে এখনো মিলেনি'}
                                   </p>
                                 );
                               }
@@ -606,44 +773,50 @@ export function PublicFormView({
                             })()}
                           </div>
                         ) : field.type === 'textarea' ? (
-                          <textarea
-                            id={field.id}
-                            rows={3}
-                            value={typeof val === 'string' ? val : ''}
-                            onChange={(e) => setFieldValue(field.id, e.target.value)}
-                            placeholder={field.placeholder}
-                            className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${
-                              err
-                                ? 'border-red-400 focus:ring-red-500/20'
-                                : 'border-slate-200 dark:border-slate-700 focus:border-teal-600 focus:ring-teal-600/20'
-                            }`}
-                          />
+                          <div className="relative">
+                            <LeadingIcon className={`w-4 h-4 ${iconTintClass} absolute left-3.5 top-3.5 pointer-events-none`} />
+                            <textarea
+                              id={field.id}
+                              rows={3}
+                              value={typeof val === 'string' ? val : ''}
+                              onChange={(e) => setFieldValue(field.id, e.target.value)}
+                              placeholder={field.placeholder}
+                              className={`w-full pl-10 pr-4 py-3 text-[15px] sm:text-sm rounded-xl border focus:outline-none focus:ring-2 ${
+                                err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
+                              }`}
+                            />
+                          </div>
                         ) : field.type === 'dropdown' ? (
-                          <select
-                            id={field.id}
-                            value={typeof val === 'string' ? val : ''}
-                            onChange={(e) => setFieldValue(field.id, e.target.value)}
-                            className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${
-                              err
-                                ? 'border-red-400 focus:ring-red-500/20'
-                                : 'border-slate-200 dark:border-slate-700 focus:border-teal-600 focus:ring-teal-600/20'
-                            }`}
-                          >
-                            <option value="">{field.placeholder || 'একটি অপশন নির্বাচন করুন'}</option>
-                            {(field.options || []).map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="relative">
+                            <LeadingIcon className={`w-4 h-4 ${iconTintClass} absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none`} />
+                            <select
+                              id={field.id}
+                              value={typeof val === 'string' ? val : ''}
+                              onChange={(e) => setFieldValue(field.id, e.target.value)}
+                              className={`w-full h-12 pl-10 pr-4 text-[15px] sm:text-sm rounded-xl border focus:outline-none focus:ring-2 ${
+                                err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
+                              }`}
+                            >
+                              <option value="">{field.placeholder || 'একটি অপশন নির্বাচন করুন'}</option>
+                              {(field.options || []).map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         ) : field.type === 'radio' ? (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
                             {(field.options || []).map((opt) => (
                               <label
                                 key={opt}
-                                className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border cursor-pointer text-sm transition-colors ${
+                                className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl border cursor-pointer text-sm transition-colors ${
                                   val === opt
-                                    ? 'border-teal-600 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200'
+                                    ? isPortal
+                                      ? 'border-blue-500 bg-blue-500/15 text-white'
+                                      : 'border-teal-600 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200'
+                                    : isPortal
+                                    ? 'border-slate-700/80 bg-[#1B273A] text-slate-200 hover:border-slate-600'
                                     : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                                 }`}
                               >
@@ -652,24 +825,28 @@ export function PublicFormView({
                                   name={field.id}
                                   checked={val === opt}
                                   onChange={() => setFieldValue(field.id, opt)}
-                                  className="accent-teal-700"
+                                  className="accent-blue-500 shrink-0"
                                 />
-                                <span>{opt}</span>
+                                <span className="leading-snug">{opt}</span>
                               </label>
                             ))}
                           </div>
                         ) : field.type === 'checkbox' ? (
                           field.options && field.options.length > 0 ? (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
                               {field.options.map((opt) => {
                                 const selectedList = Array.isArray(val) ? val : [];
                                 const checked = selectedList.includes(opt);
                                 return (
                                   <label
                                     key={opt}
-                                    className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border cursor-pointer text-sm transition-colors ${
+                                    className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl border cursor-pointer text-sm transition-colors ${
                                       checked
-                                        ? 'border-teal-600 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200'
+                                        ? isPortal
+                                          ? 'border-blue-500 bg-blue-500/15 text-white'
+                                          : 'border-teal-600 bg-teal-50/50 dark:bg-teal-950/30 text-teal-900 dark:text-teal-200'
+                                        : isPortal
+                                        ? 'border-slate-700/80 bg-[#1B273A] text-slate-200 hover:border-slate-600'
                                         : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                                     }`}
                                   >
@@ -682,7 +859,7 @@ export function PublicFormView({
                                           : selectedList.filter((item) => item !== opt);
                                         setFieldValue(field.id, next);
                                       }}
-                                      className="accent-teal-700"
+                                      className="accent-blue-500 shrink-0"
                                     />
                                     <span>{opt}</span>
                                   </label>
@@ -690,17 +867,23 @@ export function PublicFormView({
                               })}
                             </div>
                           ) : (
-                            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                            <label
+                              className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer ${
+                                isPortal
+                                  ? 'border-slate-700/80 bg-[#1B273A] text-slate-200'
+                                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
                               <input
                                 id={field.id}
                                 type="checkbox"
                                 checked={val === true}
                                 onChange={(e) => setFieldValue(field.id, e.target.checked)}
-                                className="mt-0.5 w-4 h-4 accent-teal-700"
+                                className="mt-0.5 w-4 h-4 accent-blue-500 shrink-0"
                               />
-                              <span className="text-sm text-slate-700 dark:text-slate-200">
+                              <span className="text-sm leading-snug">
                                 {field.label}
-                                {field.required && <span className="text-red-500 ml-1">*</span>}
+                                {field.required && <span className="text-rose-400 ml-1">*</span>}
                               </span>
                             </label>
                           )
@@ -708,9 +891,11 @@ export function PublicFormView({
                           <div className="space-y-2">
                             <label
                               htmlFor={field.id}
-                              className={`flex flex-col items-center justify-center gap-2 px-4 py-6 rounded-lg border border-dashed cursor-pointer transition-colors ${
+                              className={`flex flex-col items-center justify-center gap-2 px-4 py-6 rounded-xl border border-dashed cursor-pointer transition-colors ${
                                 err
-                                  ? 'border-red-400 bg-red-50/40 dark:bg-red-950/20'
+                                  ? 'border-rose-500 bg-rose-500/10'
+                                  : isPortal
+                                  ? 'border-slate-600 bg-[#1B273A]/70 hover:border-blue-500'
                                   : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 hover:border-teal-600'
                               }`}
                             >
@@ -719,12 +904,12 @@ export function PublicFormView({
                               ) : (
                                 <Upload className="w-6 h-6 text-slate-400" />
                               )}
-                              <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                              <span className={`text-sm font-medium text-center ${isPortal ? 'text-slate-200' : 'text-slate-700 dark:text-slate-200'}`}>
                                 {field.type === 'image'
-                                  ? 'ছবি নির্বাচন করতে ক্লিক করুন'
-                                  : 'ফাইল নির্বাচন করতে ক্লিক করুন'}
+                                  ? 'ছবি নির্বাচন করতে ট্যাপ করুন'
+                                  : 'ফাইল নির্বাচন করতে ট্যাপ করুন'}
                               </span>
-                              <span className="text-xs text-slate-500 dark:text-slate-400">
+                              <span className="text-xs text-slate-400">
                                 সর্বোচ্চ আকার {field.validation?.maxFileSizeMB || 5} MB
                               </span>
                               <input
@@ -736,22 +921,28 @@ export function PublicFormView({
                               />
                             </label>
                             {isFileMeta && (
-                              <div className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                              <div
+                                className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border ${
+                                  isPortal
+                                    ? 'border-slate-700 bg-[#1B273A]'
+                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                                }`}
+                              >
                                 <div className="flex items-center gap-2.5 min-w-0">
                                   {val.previewDataUrl ? (
                                     <img
                                       src={val.previewDataUrl}
                                       alt={val.name}
-                                      className="w-10 h-10 rounded object-cover shrink-0"
+                                      className="w-10 h-10 rounded-lg object-cover shrink-0"
                                     />
                                   ) : (
-                                    <FileText className="w-5 h-5 text-teal-600 shrink-0" />
+                                    <FileText className="w-5 h-5 text-blue-400 shrink-0" />
                                   )}
                                   <div className="min-w-0">
-                                    <p className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                                    <p className={`text-xs font-medium truncate ${isPortal ? 'text-white' : 'text-slate-800 dark:text-slate-100'}`}>
                                       {val.name}
                                     </p>
-                                    <p className="text-[11px] text-slate-500 tabular-nums">
+                                    <p className="text-[11px] text-slate-400 tabular-nums">
                                       {Math.max(1, Math.round(val.size / 1024))} KB
                                     </p>
                                   </div>
@@ -759,7 +950,7 @@ export function PublicFormView({
                                 <button
                                   type="button"
                                   onClick={() => setFieldValue(field.id, null)}
-                                  className="p-1 text-slate-400 hover:text-red-500"
+                                  className="p-1.5 text-slate-400 hover:text-rose-400"
                                   aria-label="ফাইল সরান"
                                 >
                                   <X className="w-4 h-4" />
@@ -768,39 +959,45 @@ export function PublicFormView({
                             )}
                           </div>
                         ) : (
-                          <input
-                            id={field.id}
-                            type={
-                              field.type === 'mobile'
-                                ? 'tel'
-                                : field.type === 'number'
-                                ? 'number'
-                                : field.type === 'date'
-                                ? 'date'
-                                : field.type === 'email'
-                                ? 'email'
-                                : field.type === 'password'
-                                ? 'password'
-                                : 'text'
-                            }
-                            value={typeof val === 'string' || typeof val === 'number' ? val : ''}
-                            onChange={(e) => setFieldValue(field.id, e.target.value)}
-                            placeholder={field.placeholder}
-                            className={`w-full px-3.5 py-2.5 text-sm rounded-lg border bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${
-                              err
-                                ? 'border-red-400 focus:ring-red-500/20'
-                                : 'border-slate-200 dark:border-slate-700 focus:border-teal-600 focus:ring-teal-600/20'
-                            }`}
-                          />
+                          <div className="relative">
+                            <LeadingIcon className={`w-4 h-4 ${iconTintClass} absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none`} />
+                            <input
+                              id={field.id}
+                              type={
+                                field.type === 'mobile'
+                                  ? 'tel'
+                                  : field.type === 'number'
+                                  ? 'number'
+                                  : field.type === 'date'
+                                  ? 'date'
+                                  : field.type === 'email'
+                                  ? 'email'
+                                  : 'text'
+                              }
+                              inputMode={
+                                field.type === 'mobile'
+                                  ? 'tel'
+                                  : field.type === 'number'
+                                  ? 'decimal'
+                                  : undefined
+                              }
+                              value={typeof val === 'string' || typeof val === 'number' ? val : ''}
+                              onChange={(e) => setFieldValue(field.id, e.target.value)}
+                              placeholder={field.placeholder}
+                              className={`w-full h-12 pl-10 pr-4 text-[15px] sm:text-sm rounded-xl border focus:outline-none focus:ring-2 ${
+                                err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
+                              }`}
+                            />
+                          </div>
                         )}
 
                         {field.design?.helpText && !err && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                          <p className={`text-xs mt-1.5 ${isPortal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
                             {field.design.helpText}
                           </p>
                         )}
                         {err && (
-                          <p className="text-xs text-red-600 dark:text-red-400 mt-1 font-medium">
+                          <p className="text-xs text-rose-400 mt-1.5 font-medium">
                             {err}
                           </p>
                         )}
@@ -813,10 +1010,11 @@ export function PublicFormView({
                   <button
                     type="submit"
                     disabled={submitting}
-                    style={{ backgroundColor: form.design.primaryColor || '#0F766E' }}
-                    className="w-full py-3 px-6 rounded-lg text-white text-sm font-semibold transition-opacity hover:opacity-95 disabled:opacity-60"
+                    style={{ backgroundColor: accent }}
+                    className="w-full h-12 px-6 rounded-xl text-white text-sm font-semibold shadow-lg transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-2"
                   >
-                    {submitting ? 'যাচাই ও সংরক্ষণ হচ্ছে...' : form.design.buttonLabel || 'জমা দিন'}
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    {submitting ? 'অর্ডার যাচাই হচ্ছে...' : form.design.buttonLabel || 'জমা দিন'}
                   </button>
                 </div>
               </div>
@@ -825,7 +1023,7 @@ export function PublicFormView({
         </div>
       </main>
 
-      <Submit3DModal open={submitting} stage={submitStage} darkMode={darkMode} />
+      <Submit3DModal open={submitting} stage={submitStage} darkMode={isPortal || darkMode} />
     </div>
   );
 }

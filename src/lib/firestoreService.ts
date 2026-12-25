@@ -115,7 +115,9 @@ function buildSafeFormPayload(form: DynamicForm, isNew: boolean) {
       successMessage: String(form.design?.successMessage || 'ধন্যবাদ! আপনার ফর্মটি সফলভাবে জমা হয়েছে।').slice(0, 300),
       showProgressBar: Boolean(form.design?.showProgressBar),
       headerStyle:
-        form.design?.headerStyle === 'solid' || form.design?.headerStyle === 'soft'
+        form.design?.headerStyle === 'portal' ||
+        form.design?.headerStyle === 'solid' ||
+        form.design?.headerStyle === 'soft'
           ? form.design.headerStyle
           : 'bar',
       headerAlign: form.design?.headerAlign === 'center' ? 'center' : 'left',

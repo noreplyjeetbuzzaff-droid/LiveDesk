@@ -357,13 +357,15 @@ export default function App() {
       ownerId: user.uid,
       fields: [],
       design: {
-        primaryColor: '#0F766E',
+        primaryColor: '#1D6FD8',
         surfaceStyle: 'clean',
-        layoutWidth: 'standard',
+        layoutWidth: 'narrow',
         buttonLabel: 'জমা দিন',
-        bannerSubtitle: 'অনলাইন ফর্ম',
-        successMessage: 'ধন্যবাদ! আপনার তথ্য সফলভাবে সংরক্ষিত হয়েছে।',
+        bannerSubtitle: 'Fast Service Portal',
+        successMessage: 'ধন্যবাদ! আপনার অর্ডারটি কনফার্মেশনের জন্য সফলভাবে গ্রহণ করা হয়েছে।',
         showProgressBar: false,
+        headerStyle: 'portal',
+        headerAlign: 'left',
       },
       uidConfig: {
         enabled: true,
@@ -402,13 +404,15 @@ export default function App() {
       ownerId: user.uid,
       fields: JSON.parse(JSON.stringify(tpl.fields)),
       design: {
-        primaryColor: tpl.primaryColor,
+        primaryColor: tpl.primaryColor || '#1D6FD8',
         surfaceStyle: 'clean',
-        layoutWidth: 'standard',
+        layoutWidth: 'narrow',
         buttonLabel: tpl.buttonLabel,
         bannerSubtitle: tpl.bannerSubtitle,
         successMessage: tpl.successMessage,
         showProgressBar: false,
+        headerStyle: tpl.headerStyle || 'portal',
+        headerAlign: 'left',
       },
       uidConfig: { ...tpl.uidConfig },
       sheetConfig: {
@@ -1003,57 +1007,120 @@ export default function App() {
         : `এডিট: ${builderForm?.form.name || ''}`
       : NAV_ITEMS.find((n) => n.id === nav)?.label || 'ড্যাশবোর্ড';
 
+  const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
+  const primaryNav = NAV_ITEMS.slice(0, 4);
+  const secondaryNav = NAV_ITEMS.slice(4);
+  const adminInitial = (user.displayName || user.email || 'A').trim().charAt(0).toUpperCase();
+
+  const renderNavButton = (item: (typeof NAV_ITEMS)[number], compact = false) => {
+    const Icon = item.icon;
+    const active = nav === item.id || (nav === 'builder' && item.id === 'forms');
+    const countLabel =
+      item.id === 'forms' && forms.length > 0
+        ? String(forms.length)
+        : item.id === 'orders' && pendingOrdersCount > 0
+        ? String(pendingOrdersCount)
+        : item.id === 'templates'
+        ? '10'
+        : null;
+
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => {
+          setNav(item.id);
+          if (item.id !== 'orders') setOrdersInitialForm('all');
+          if (compact) setMobileMenuOpen(false);
+        }}
+        className={`group relative w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+          active
+            ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
+            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+        }`}
+      >
+        {active && (
+          <span
+            aria-hidden="true"
+            className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-blue-600 dark:bg-blue-400"
+          />
+        )}
+        <span className="flex items-center gap-3 min-w-0">
+          <Icon className="w-4 h-4 shrink-0" />
+          <span className="truncate">{item.label}</span>
+        </span>
+        {countLabel && (
+          <span
+            className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+              item.id === 'orders' && pendingOrdersCount > 0
+                ? 'text-amber-600 dark:text-amber-400'
+                : active
+                ? 'text-blue-600 dark:text-blue-300'
+                : 'text-slate-400 dark:text-slate-500'
+            }`}
+          >
+            {countLabel}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#081020] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 fixed inset-y-0 left-0 z-30">
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2.5">
-          <span className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center font-bold text-sm shrink-0">
+      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0C1526] fixed inset-y-0 left-0 z-30">
+        <div className="px-5 h-16 border-b border-slate-100 dark:border-slate-800/80 flex items-center gap-3">
+          <span
+            style={{ background: 'linear-gradient(135deg, #1D6FD8 0%, #0F4C9C 100%)' }}
+            className="w-9 h-9 rounded-xl text-white flex items-center justify-center font-bold text-sm shadow-sm shrink-0"
+          >
             ফ
           </span>
-          <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white truncate">
-            {brandName}
-          </span>
-        </div>
-
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = nav === item.id || (nav === 'builder' && item.id === 'forms');
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setNav(item.id);
-                  if (item.id !== 'orders') setOrdersInitialForm('all');
-                }}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-          <div className="min-w-0 px-1">
-            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-              {user.displayName || 'অ্যাডমিন'}
+          <div className="min-w-0">
+            <p className="text-sm font-bold tracking-tight text-slate-900 dark:text-white truncate">
+              {brandName}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {user.email}
+              অ্যাডমিন প্যানেল
             </p>
+          </div>
+        </div>
+
+        <nav className="flex-1 px-3 py-5 space-y-6 overflow-y-auto">
+          <div className="space-y-1">
+            <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              মূল ব্যবস্থাপনা
+            </p>
+            {primaryNav.map((item) => renderNavButton(item))}
+          </div>
+
+          <div className="space-y-1">
+            <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              ইন্টিগ্রেশন ও সেটিংস
+            </p>
+            {secondaryNav.map((item) => renderNavButton(item))}
+          </div>
+        </nav>
+
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800/80 space-y-3 bg-slate-50/50 dark:bg-[#0A1120]/60">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-full bg-blue-600/15 text-blue-700 dark:text-blue-300 border border-blue-600/20 flex items-center justify-center text-xs font-bold shrink-0">
+              {adminInitial}
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {user.displayName || 'অ্যাডমিন'}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {user.email}
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
             লগআউট
@@ -1065,44 +1132,56 @@ export default function App() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/50"
+            className="fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-[80vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col z-10">
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-              <span className="text-lg font-bold text-slate-900 dark:text-white">{brandName}</span>
+          <aside className="relative w-72 max-w-[82vw] bg-white dark:bg-[#0C1526] border-r border-slate-200 dark:border-slate-800 flex flex-col z-10 shadow-2xl">
+            <div className="px-5 h-16 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  style={{ background: 'linear-gradient(135deg, #1D6FD8 0%, #0F4C9C 100%)' }}
+                  className="w-8 h-8 rounded-lg text-white flex items-center justify-center font-bold text-xs shrink-0"
+                >
+                  ফ
+                </span>
+                <span className="text-base font-bold text-slate-900 dark:text-white truncate">{brandName}</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1 text-slate-500"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="বন্ধ করুন"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="flex-1 px-3 py-4 space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = nav === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setNav(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium ${
-                      active
-                        ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+            <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+              <div className="space-y-1">
+                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                  মূল ব্যবস্থাপনা
+                </p>
+                {primaryNav.map((item) => renderNavButton(item, true))}
+              </div>
+              <div className="space-y-1">
+                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                  ইন্টিগ্রেশন ও সেটিংস
+                </p>
+                {secondaryNav.map((item) => renderNavButton(item, true))}
+              </div>
             </nav>
+            <div className="p-4 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleLogout();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                লগআউট
+              </button>
+            </div>
           </aside>
         </div>
       )}
@@ -1110,22 +1189,23 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#0C1526]/95 backdrop-blur-sm flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="মেনু খুলুন"
-              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">{brandName}</span>
-              <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">/</span>
-              <span className="font-semibold text-slate-900 dark:text-white truncate">
+            <div className="min-w-0">
+              <p className="text-[11px] text-slate-400 dark:text-slate-500 hidden sm:block truncate">
+                {brandName} অ্যাডমিন
+              </p>
+              <p className="text-sm sm:text-[15px] font-bold text-slate-900 dark:text-white truncate">
                 {currentBreadcrumb}
-              </span>
+              </p>
             </div>
           </div>
 
@@ -1135,7 +1215,7 @@ export default function App() {
               onClick={loadWorkspaceData}
               disabled={dataLoading}
               title="ডাটা রিফ্রেশ করুন"
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -1143,7 +1223,7 @@ export default function App() {
               type="button"
               onClick={() => setDarkMode((v) => !v)}
               aria-label="থিম পরিবর্তন"
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -1151,7 +1231,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={startBlankForm}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
                 <span className="hidden sm:inline">নতুন ফর্ম</span>
@@ -1161,7 +1241,7 @@ export default function App() {
         </header>
 
         {/* Active View Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto">
           {nav === 'overview' && (
             <OverviewView
               forms={forms}
@@ -1265,6 +1345,48 @@ export default function App() {
         </main>
       </div>
 
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="মোবাইল অ্যাডমিন নেভিগেশন"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0C1526]/95 backdrop-blur-sm grid grid-cols-5 px-1"
+      >
+        {(
+          [
+            { id: 'overview', label: 'ওভারভিউ', icon: LayoutDashboard },
+            { id: 'forms', label: 'ফর্ম', icon: FileText },
+            { id: 'orders', label: 'অর্ডার', icon: ShoppingBag },
+            { id: 'templates', label: 'টেমপ্লেট', icon: LayoutTemplate },
+            { id: 'settings', label: 'সেটিংস', icon: Settings },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = nav === tab.id || (nav === 'builder' && tab.id === 'forms');
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setNav(tab.id);
+                if (tab.id !== 'orders') setOrdersInitialForm('all');
+              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                active
+                  ? 'text-blue-600 dark:text-blue-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="truncate">{tab.label}</span>
+              {tab.id === 'orders' && pendingOrdersCount > 0 && (
+                <span className="absolute top-1.5 right-3.5 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {pendingOrdersCount > 9 ? '9+' : pendingOrdersCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
       {/* Share Modal */}
       <ShareModal
         form={shareForm}
@@ -1296,7 +1418,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-lg shadow-lg border text-sm font-medium ${
+          className={`fixed bottom-20 lg:bottom-5 right-4 lg:right-5 left-4 sm:left-auto z-50 sm:max-w-sm px-4 py-3 rounded-xl shadow-lg border text-sm font-medium ${
             toast.tone === 'success'
               ? 'bg-emerald-900 text-white border-emerald-700'
               : toast.tone === 'error'

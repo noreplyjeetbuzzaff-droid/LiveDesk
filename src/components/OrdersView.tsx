@@ -97,7 +97,7 @@ export function OrdersView({
   const isPasswordField = (order: FormSubmission, fid: string, val: any): boolean => {
     const parent = forms.find((f) => f.id === order.formId);
     const meta = parent?.fields.find((f) => f.id === fid);
-    if (meta?.type === 'password') return true;
+    if (meta?.type === 'password' || meta?.type === 'confirm_password') return true;
     const lbl = String(order.fieldLabels?.[fid] || '').toLowerCase();
     if (lbl.includes('পাসওয়ার্ড') || lbl.includes('পাসওয়ার্ড') || lbl.includes('password')) return true;
     if (typeof val === 'string' && (val.startsWith('scrypt:') || val.startsWith('sha256:'))) return true;

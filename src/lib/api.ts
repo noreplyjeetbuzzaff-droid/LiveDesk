@@ -92,7 +92,7 @@ async function buildFallbackValidation(params: {
       continue;
     }
 
-    if (field.type === 'password') {
+    if (field.type === 'password' || field.type === 'confirm_password') {
       sanitizedData[field.id] = typeof rawVal === 'string' ? rawVal.trim() : '';
       continue;
     }

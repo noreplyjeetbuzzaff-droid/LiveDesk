@@ -67,6 +67,24 @@ export function validateDynamicField(
     return null;
   }
 
+  // Confirm Password matching rule
+  if (field.type === 'confirm_password') {
+    const strVal = typeof value === 'string' ? value.trim() : '';
+    if (field.required && !strVal) {
+      return `${label} পূরণ করা আবশ্যক।`;
+    }
+    const targetField = field.matchFieldId
+      ? fields.find((f) => f.id === field.matchFieldId)
+      : fields.filter((f) => f.type === 'password').slice(-1)[0];
+    const expected = targetField && typeof allValues[targetField.id] === 'string'
+      ? (allValues[targetField.id] as string).trim()
+      : '';
+    if (strVal && expected && strVal !== expected) {
+      return `${label} অবশ্যই ${targetField?.label || 'নতুন পাসওয়ার্ড'}-এর সাথে হুবহু মিলতে হবে।`;
+    }
+    return null;
+  }
+
   // Checkbox array or boolean
   if (field.type === 'checkbox') {
     if (field.required) {

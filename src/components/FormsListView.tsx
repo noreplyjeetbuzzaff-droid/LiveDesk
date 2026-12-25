@@ -81,7 +81,7 @@ export function FormsListView({
           <button
             type="button"
             onClick={onCreateNew}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-medium transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             নতুন ফর্ম
@@ -168,6 +168,10 @@ export function FormsListView({
               >
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex items-center flex-wrap gap-x-2.5 gap-y-1">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: form.design?.primaryColor || '#1D6FD8' }}
+                    />
                     <h3 className="text-base font-semibold text-slate-900 dark:text-white truncate">
                       {form.name}
                     </h3>
