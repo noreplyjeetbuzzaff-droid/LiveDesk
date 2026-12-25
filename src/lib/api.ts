@@ -206,3 +206,77 @@ export async function updateSheetRowStatus(params: {
   }
   return data;
 }
+
+// ------------------------------------------------------------------
+// Google Apps Script Web App Integration (No OAuth Popup Required)
+// ------------------------------------------------------------------
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbw8SvgT7kX4svzIUf1VIjqbpbBV_Mv9oCZ0aD2nSQk4xfFyNxuIurBRzg3JuAymr9a8/exec';
+export const DEFAULT_SPREADSHEET_ID = '1JMjS6-lqCVA8lwVuSo0PEebjyXmlYVd2Z6Bh4H8EJeo';
+export const DEFAULT_SPREADSHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1JMjS6-lqCVA8lwVuSo0PEebjyXmlYVd2Z6Bh4H8EJeo/edit';
+
+const APPS_SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_\-]+\/exec$/;
+
+export function isValidAppsScriptUrl(url: string): boolean {
+  return APPS_SCRIPT_URL_RE.test(String(url || '').trim());
+}
+
+export function resolveAppsScriptUrl(customUrl?: string): string {
+  const cleaned = String(customUrl || '').trim();
+  return isValidAppsScriptUrl(cleaned) ? cleaned : DEFAULT_APPS_SCRIPT_URL;
+}
+
+export async function callAppsScript(
+  payload: Record<string, any>,
+  customUrl?: string,
+): Promise<any> {
+  const targetUrl = resolveAppsScriptUrl(customUrl);
+  if (!isValidAppsScriptUrl(targetUrl)) {
+    throw new Error('অবৈধ Google Apps Script URL।');
+  }
+
+  // Try server proxy first (cleanest in full-stack runtime)
+  try {
+    const proxyRes = await fetch('/api/apps-script/proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: targetUrl, payload }),
+    });
+    if (proxyRes.status !== 404 && proxyRes.status !== 405) {
+      const data = await proxyRes.json().catch(() => null);
+      if (proxyRes.ok && data && data.ok !== false) {
+        return data;
+      }
+      if (data?.error) {
+        throw new Error(data.error);
+      }
+    }
+  } catch (err: any) {
+    // Re-throw explicit API errors returned from Apps Script itself
+    if (err?.message && !String(err.message).toLowerCase().includes('fetch')) {
+      throw err;
+    }
+  }
+
+  // Direct fallback for static hosting (e.g. Vercel without Express backend).
+  // Uses text/plain so browsers skip CORS OPTIONS preflight against Apps Script.
+  const directRes = await fetch(targetUrl, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+  });
+  const text = await directRes.text();
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Apps Script থেকে সঠিক উত্তর পাওয়া যায়নি।');
+  }
+  if (!parsed || parsed.ok === false) {
+    throw new Error(parsed?.error || 'Google Apps Script অপারেশন ব্যর্থ হয়েছে।');
+  }
+  return parsed;
+}
+

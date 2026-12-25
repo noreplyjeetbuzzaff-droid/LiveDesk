@@ -19,7 +19,15 @@ import {
   FIELD_PALETTE,
   FIELD_TYPE_LABEL_MAP,
 } from '../lib/templates';
-import { requestServerUid, syncSheetHeaders } from '../lib/api';
+import {
+  callAppsScript,
+  DEFAULT_SPREADSHEET_ID,
+  DEFAULT_SPREADSHEET_URL,
+  requestServerUid,
+  resolveAppsScriptUrl,
+  syncSheetHeaders,
+} from '../lib/api';
+import { getAccessToken } from '../lib/firebase';
 import { generateSafeSlug } from '../lib/validation';
 import type { AutoIdCategory, DynamicForm, FieldType, FormField } from '../types/form';
 
@@ -162,33 +170,62 @@ export function FormBuilderView({
   };
 
   const handleSyncColumnsNow = async () => {
-    if (!form.sheetConfig?.connected || !form.sheetConfig.spreadsheetId) {
-      onNotify('প্রথমে Google Sheets সেকশন থেকে একটি শিট সংযুক্ত করুন।', 'info');
-      return;
-    }
     setSyncingHeaders(true);
     try {
-      const res = await syncSheetHeaders({
-        spreadsheetId: form.sheetConfig.spreadsheetId,
-        sheetTitle: form.sheetConfig.sheetTitle || 'Orders',
-        fields: form.fields,
-      });
+      let headers: string[] = [];
+      let addedColumns = 0;
+      let nextSheetTitle = form.sheetConfig?.sheetTitle || form.name.slice(0, 40) || 'Orders';
+      let nextSpreadsheetUrl = form.sheetConfig?.spreadsheetUrl || DEFAULT_SPREADSHEET_URL;
+      let nextSpreadsheetId = form.sheetConfig?.spreadsheetId || DEFAULT_SPREADSHEET_ID;
+      let appsScriptUrl = form.sheetConfig?.appsScriptUrl;
+
+      if (form.sheetConfig?.appsScriptUrl || !getAccessToken()) {
+        const scriptUrl = resolveAppsScriptUrl(form.sheetConfig?.appsScriptUrl);
+        const res = await callAppsScript(
+          {
+            action: 'sync_headers',
+            sheetTitle: nextSheetTitle,
+            fields: form.fields,
+          },
+          scriptUrl,
+        );
+        headers = Array.isArray(res.headers) ? res.headers : [];
+        addedColumns = Number(res.addedColumns || 0);
+        nextSheetTitle = res.sheetTitle || nextSheetTitle;
+        nextSpreadsheetUrl = res.spreadsheetUrl || nextSpreadsheetUrl;
+        appsScriptUrl = scriptUrl;
+      } else {
+        const res = await syncSheetHeaders({
+          spreadsheetId: form.sheetConfig.spreadsheetId,
+          sheetTitle: nextSheetTitle,
+          fields: form.fields,
+        });
+        headers = res.headers;
+        addedColumns = res.addedColumns;
+      }
+
       setForm((prev) => ({
         ...prev,
         sheetConfig: {
           ...prev.sheetConfig,
-          syncedColumns: res.headers,
+          connected: true,
+          mode: appsScriptUrl ? 'worksheet' : prev.sheetConfig.mode,
+          spreadsheetId: nextSpreadsheetId,
+          spreadsheetUrl: nextSpreadsheetUrl,
+          sheetTitle: nextSheetTitle,
+          syncedColumns: headers,
           lastSyncedAt: new Date().toISOString(),
+          ...(appsScriptUrl ? { appsScriptUrl } : {}),
         },
       }));
       onNotify(
-        res.addedColumns > 0
-          ? `Google Sheets-এ ${res.addedColumns}টি নতুন কলাম স্বয়ংক্রিয়ভাবে যুক্ত হয়েছে।`
+        addedColumns > 0
+          ? `Google Sheets-এ ${addedColumns}টি নতুন কলাম স্বয়ংক্রিয়ভাবে যুক্ত হয়েছে।`
           : 'Google Sheets-এর সকল কলাম ইতিমধ্যে আপডেট আছে।',
         'success',
       );
     } catch (err: any) {
-      onNotify(err.message || 'কলাম আপডেট করা যায়নি। পুনরায় লগইন করে চেষ্টা করুন।', 'error');
+      onNotify(err.message || 'কলাম আপডেট করা যায়নি।', 'error');
     } finally {
       setSyncingHeaders(false);
     }

@@ -2,12 +2,15 @@ import { useState } from 'react';
 import { ExternalLink, FileSpreadsheet, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import type { AppSettings, DynamicForm, FormSubmission } from '../types/form';
 
+import { DEFAULT_APPS_SCRIPT_URL, DEFAULT_SPREADSHEET_URL, resolveAppsScriptUrl } from '../lib/api';
+
 interface SheetsManagerViewProps {
   forms: DynamicForm[];
   orders: FormSubmission[];
   settings: AppSettings | null;
   hasGoogleToken: boolean;
   onReconnectGoogle: () => void;
+  onConnectViaAppsScript: (form: DynamicForm) => Promise<void>;
   onCreateDedicatedSheet: (form: DynamicForm) => Promise<void>;
   onAddWorksheetToMaster: (form: DynamicForm, masterId: string) => Promise<void>;
   onSyncHeaders: (form: DynamicForm) => Promise<void>;
@@ -27,12 +30,14 @@ export function SheetsManagerView({
   settings,
   hasGoogleToken,
   onReconnectGoogle,
+  onConnectViaAppsScript,
   onCreateDedicatedSheet,
   onAddWorksheetToMaster,
   onSyncHeaders,
   onSyncOrders,
   onSaveMasterSheet,
 }: SheetsManagerViewProps) {
+  const activeScriptUrl = resolveAppsScriptUrl(settings?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL);
   const [masterInput, setMasterInput] = useState(settings?.masterSpreadsheetId || '');
   const [busyFormId, setBusyFormId] = useState<string | null>(null);
   const [savingMaster, setSavingMaster] = useState(false);
@@ -68,25 +73,40 @@ export function SheetsManagerView({
         </p>
       </div>
 
+      {/* Apps Script Active Integration Block */}
+      <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
+          <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+            Google Apps Script সংযুক্ত আছে (OAuth পপ-আপ ছাড়াই স্বয়ংক্রিয় সিঙ্ক)
+          </p>
+          <p className="text-xs text-emerald-800/90 dark:text-emerald-300/90 font-mono truncate">
+            {activeScriptUrl}
+          </p>
+        </div>
+        <a
+          href={settings?.masterSpreadsheetUrl || DEFAULT_SPREADSHEET_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium whitespace-nowrap shrink-0"
+        >
+          Google Sheet খুলুন <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </div>
+
       {!hasGoogleToken && (
-        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
-            <div className="space-y-0.5">
-              <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
-                Google Sheets সেশন পুনরায় সংযুক্ত করুন
-              </p>
-              <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
-                নিরাপত্তার কারণে Google অ্যাক্সেস টোকেন ব্রাউজারে সেভ থাকে না। শিট তৈরি বা সিঙ্ক করতে পুনরায় অনুমোদন দিন।
-              </p>
-            </div>
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+            <p className="text-xs text-amber-900 dark:text-amber-200">
+              ঐচ্ছিক: প্রতিটি ফর্মের জন্য আলাদা Google Sheet ফাইল বানাতে চাইলে Google OAuth পুনরায় সংযুক্ত করুন। Apps Script দিয়ে সব ফর্মের ট্যাব ও অর্ডার সরাসরি সিঙ্ক হবে।
+            </p>
           </div>
           <button
             type="button"
             onClick={onReconnectGoogle}
-            className="px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium whitespace-nowrap shrink-0"
+            className="px-3.5 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-xs font-medium whitespace-nowrap shrink-0"
           >
-            Google পুনরায় সংযুক্ত করুন
+            OAuth সংযুক্ত করুন
           </button>
         </div>
       )}
@@ -207,17 +227,27 @@ export function SheetsManagerView({
                       <>
                         <button
                           type="button"
-                          disabled={isBusy || !hasGoogleToken}
-                          onClick={() => runAction(form.id, () => onCreateDedicatedSheet(form))}
+                          disabled={isBusy}
+                          onClick={() => runAction(form.id, () => onConnectViaAppsScript(form))}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium disabled:opacity-50 whitespace-nowrap"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          {isBusy ? 'তৈরি হচ্ছে...' : 'নতুন Google Sheet তৈরি'}
+                          {isBusy ? 'সংযুক্ত হচ্ছে...' : 'Apps Script ট্যাব যুক্ত করুন'}
                         </button>
-                        {settings?.masterSpreadsheetId && (
+                        {hasGoogleToken && (
                           <button
                             type="button"
-                            disabled={isBusy || !hasGoogleToken}
+                            disabled={isBusy}
+                            onClick={() => runAction(form.id, () => onCreateDedicatedSheet(form))}
+                            className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            আলাদা Sheet তৈরি
+                          </button>
+                        )}
+                        {hasGoogleToken && settings?.masterSpreadsheetId && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
                             onClick={() =>
                               runAction(form.id, () =>
                                 onAddWorksheetToMaster(form, settings.masterSpreadsheetId!),
@@ -233,7 +263,7 @@ export function SheetsManagerView({
                       <>
                         <button
                           type="button"
-                          disabled={isBusy || !hasGoogleToken}
+                          disabled={isBusy}
                           onClick={() => runAction(form.id, () => onSyncHeaders(form))}
                           className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
                         >
@@ -241,7 +271,7 @@ export function SheetsManagerView({
                         </button>
                         <button
                           type="button"
-                          disabled={isBusy || !hasGoogleToken || formOrders.length === 0}
+                          disabled={isBusy || formOrders.length === 0}
                           onClick={() => runAction(form.id, () => onSyncOrders(form))}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-medium disabled:opacity-50 whitespace-nowrap"
                         >

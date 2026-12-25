@@ -88,6 +88,7 @@ export interface FormSheetConfig {
   sheetId?: number;
   syncedColumns: string[];
   lastSyncedAt?: string;
+  appsScriptUrl?: string;
 }
 
 export interface DynamicForm {
@@ -163,6 +164,7 @@ export interface AppSettings {
   defaultSheetMode: 'spreadsheet' | 'worksheet';
   defaultUidPrefix?: string;
   defaultUidFormat?: string;
+  appsScriptUrl?: string;
   updatedBy?: string;
   updatedAt?: any;
 }

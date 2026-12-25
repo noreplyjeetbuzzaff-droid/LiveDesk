@@ -145,7 +145,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'brandName', 'masterSpreadsheetId', 'masterSpreadsheetUrl',
           'masterSpreadsheetTitle', 'defaultSheetMode', 'defaultUidPrefix',
-          'defaultUidFormat', 'updatedBy', 'updatedAt'
+          'defaultUidFormat', 'appsScriptUrl', 'updatedBy', 'updatedAt'
         ]) &&
         data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
         isValidOptString(data, 'masterSpreadsheetId', 128) &&
@@ -154,6 +154,7 @@ service cloud.firestore {
         data.defaultSheetMode in ['spreadsheet', 'worksheet'] &&
         isValidOptString(data, 'defaultUidPrefix', 20) &&
         isValidOptString(data, 'defaultUidFormat', 64) &&
+        isValidOptString(data, 'appsScriptUrl', 300) &&
         isValidOptString(data, 'updatedBy', 128) &&
         data.updatedAt is timestamp;
     }

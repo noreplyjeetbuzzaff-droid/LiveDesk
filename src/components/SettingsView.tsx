@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { LogOut, Moon, Save, Sun } from 'lucide-react';
+import { CheckCircle2, LogOut, Moon, Save, Sun } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { callAppsScript, DEFAULT_APPS_SCRIPT_URL, isValidAppsScriptUrl } from '../lib/api';
 import type { AppSettings } from '../types/form';
 
 interface SettingsViewProps {
@@ -28,7 +29,39 @@ export function SettingsView({
   const [defaultUidFormat, setDefaultUidFormat] = useState(
     settings?.defaultUidFormat || '{PREFIX}-{YYYY}-{RAND6}',
   );
+  const [appsScriptUrl, setAppsScriptUrl] = useState(
+    settings?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL,
+  );
+  const [testingScript, setTestingScript] = useState(false);
+  const [scriptStatus, setScriptStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const handleTestScript = async () => {
+    const cleaned = appsScriptUrl.trim();
+    if (!isValidAppsScriptUrl(cleaned)) {
+      setScriptStatus({
+        ok: false,
+        text: 'সঠিক https://script.google.com/macros/s/.../exec লিংক দিন।',
+      });
+      return;
+    }
+    setTestingScript(true);
+    setScriptStatus(null);
+    try {
+      const res = await callAppsScript({ action: 'ping' }, cleaned);
+      setScriptStatus({
+        ok: true,
+        text: `সংযুক্ত: "${res.spreadsheetName || 'Google Sheet'}" (${Array.isArray(res.sheets) ? res.sheets.length : 1}টি ট্যাব)`,
+      });
+    } catch (err: any) {
+      setScriptStatus({
+        ok: false,
+        text: err?.message || 'সংযোগ যাচাই ব্যর্থ হয়েছে।',
+      });
+    } finally {
+      setTestingScript(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -38,6 +71,7 @@ export function SettingsView({
         defaultSheetMode,
         defaultUidPrefix,
         defaultUidFormat,
+        appsScriptUrl: appsScriptUrl.trim(),
       });
     } finally {
       setSaving(false);
@@ -49,7 +83,7 @@ export function SettingsView({
       <div className="pb-5 border-b border-slate-200 dark:border-slate-800">
         <h2 className="text-2xl font-bold text-slate-900 dark:text-white">সেটিংস</h2>
         <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-          অ্যাপের ব্র্যান্ড নাম, ডিফল্ট ইউনিক আইডি ফরম্যাট, Google Sheets মোড এবং থিম পরিচালনা করুন।
+          অ্যাপের ব্র্যান্ড নাম, ডিফল্ট ইউনিক আইডি ফরম্যাট, Google Apps Script লিংক এবং থিম পরিচালনা করুন।
         </p>
       </div>
 
@@ -100,9 +134,44 @@ export function SettingsView({
             onChange={(e) => setDefaultSheetMode(e.target.value as 'spreadsheet' | 'worksheet')}
             className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
           >
+            <option value="worksheet">Apps Script শিটে ফর্ম অনুযায়ী আলাদা Worksheet ট্যাব</option>
             <option value="spreadsheet">প্রতিটি ফর্মের জন্য আলাদা Google Sheet</option>
-            <option value="worksheet">মাস্টার ফাইলে ফর্ম অনুযায়ী আলাদা Worksheet ট্যাব</option>
           </select>
+        </div>
+
+        <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+            Google Apps Script Web App URL
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="url"
+              value={appsScriptUrl}
+              onChange={(e) => setAppsScriptUrl(e.target.value)}
+              placeholder="https://script.google.com/macros/s/.../exec"
+              className="flex-1 min-w-0 px-3.5 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+            />
+            <button
+              type="button"
+              onClick={handleTestScript}
+              disabled={testingScript}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap disabled:opacity-50"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              {testingScript ? 'যাচাই হচ্ছে...' : 'সংযোগ পরীক্ষা'}
+            </button>
+          </div>
+          {scriptStatus && (
+            <p
+              className={`text-xs ${
+                scriptStatus.ok
+                  ? 'text-teal-700 dark:text-teal-400'
+                  : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {scriptStatus.text}
+            </p>
+          )}
         </div>
 
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">

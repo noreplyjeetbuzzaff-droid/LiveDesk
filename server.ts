@@ -982,6 +982,49 @@ function createApp() {
     res.json({ ok: true, rowNumber, statusLabel: label });
   });
 
+  // ------------------------------------------------------------------
+  // Google Apps Script Web App Proxy (SSRF-safe allowlist)
+  // ------------------------------------------------------------------
+  const APPS_SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_\-]+\/exec$/;
+  const DEFAULT_APPS_SCRIPT_URL =
+    process.env.APPS_SCRIPT_URL ||
+    'https://script.google.com/macros/s/AKfycbw8SvgT7kX4svzIUf1VIjqbpbBV_Mv9oCZ0aD2nSQk4xfFyNxuIurBRzg3JuAymr9a8/exec';
+
+  app.post('/api/apps-script/proxy', async (req: Request, res: Response) => {
+    const rawUrl = String(req.body?.url || DEFAULT_APPS_SCRIPT_URL).trim();
+    if (!APPS_SCRIPT_URL_RE.test(rawUrl)) {
+      res.status(400).json({ ok: false, error: 'অবৈধ Google Apps Script URL।' });
+      return;
+    }
+    const payload = req.body?.payload && typeof req.body.payload === 'object'
+      ? req.body.payload
+      : { action: 'ping' };
+
+    try {
+      const upstream = await fetch(rawUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      const text = await upstream.text();
+      try {
+        const parsed = JSON.parse(text);
+        res.status(upstream.ok ? 200 : upstream.status).json(parsed);
+      } catch {
+        res.status(502).json({
+          ok: false,
+          error: 'Apps Script থেকে সঠিক JSON উত্তর পাওয়া যায়নি। ডিপ্লয়মেন্টে "Who has access: Anyone" সেট করা আছে কি না যাচাই করুন।',
+        });
+      }
+    } catch (err: any) {
+      res.status(502).json({
+        ok: false,
+        error: err?.message || 'Apps Script সার্ভারে সংযোগ করা যায়নি।',
+      });
+    }
+  });
+
   return app;
 }
 

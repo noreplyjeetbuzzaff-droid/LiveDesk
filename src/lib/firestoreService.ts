@@ -520,6 +520,9 @@ export async function saveAppSettings(
         defaultSheetMode: settings.defaultSheetMode === 'worksheet' ? 'worksheet' : 'spreadsheet',
         defaultUidPrefix: String(settings.defaultUidPrefix || 'ORD').slice(0, 20),
         defaultUidFormat: String(settings.defaultUidFormat || '{PREFIX}-{YYYY}-{RAND6}').slice(0, 64),
+        ...(settings.appsScriptUrl !== undefined
+          ? { appsScriptUrl: String(settings.appsScriptUrl || '').trim().slice(0, 300) }
+          : {}),
         updatedBy: sanitizeId(updatedBy, 'admin'),
         updatedAt: serverTimestamp(),
       },

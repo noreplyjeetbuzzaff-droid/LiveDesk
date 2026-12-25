@@ -29,16 +29,24 @@ import { SignedOutScreen } from './components/SignedOutScreen';
 import { TemplatesView } from './components/TemplatesView';
 import {
   addFormWorksheet,
+  callAppsScript,
   createFormSpreadsheet,
+  DEFAULT_SPREADSHEET_ID,
+  DEFAULT_SPREADSHEET_URL,
   fetchSpreadsheetMetadata,
+  resolveAppsScriptUrl,
   syncSheetHeaders,
   syncSubmissionsBatchToSheet,
   updateSheetRowStatus,
 } from './lib/api';
 import {
+  consumeRedirectAuthResult,
+  formatAuthErrorBn,
   getAccessToken,
   googleSignIn,
+  googleSignInRedirect,
   initAuth,
+  isInIframe,
   isPrimaryAdmin,
   logout,
   testConnection,
@@ -116,6 +124,7 @@ export default function App() {
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [showRedirectOption, setShowRedirectOption] = useState<boolean>(false);
 
   const [nav, setNav] = useState<AdminNavSection>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -216,6 +225,20 @@ export default function App() {
   }, [notify]);
 
   useEffect(() => {
+    consumeRedirectAuthResult()
+      .then((res) => {
+        if (res?.accessToken) {
+          setHasGoogleToken(true);
+          notify('Google অ্যাকাউন্ট ও Sheets সফলভাবে সংযুক্ত হয়েছে।', 'success');
+        }
+      })
+      .catch((err) => {
+        console.error('Redirect Sign-In Error:', err);
+        const mapped = formatAuthErrorBn(err);
+        setAuthNotice(mapped.message);
+        setShowRedirectOption(mapped.canTryRedirect);
+      });
+
     const unsubscribe = initAuth(async (signedInUser, token) => {
       setUser(signedInUser);
       setHasGoogleToken(Boolean(token));
@@ -262,6 +285,7 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     setIsSigningIn(true);
     setAuthNotice(null);
+    setShowRedirectOption(false);
     try {
       const res = await googleSignIn();
       setUser(res.user);
@@ -269,9 +293,29 @@ export default function App() {
       if (res.accessToken) {
         notify('Google অ্যাকাউন্ট ও Sheets সফলভাবে সংযুক্ত হয়েছে।', 'success');
       }
-    } catch {
-      setAuthNotice('লগইন বাতিল হয়েছে বা পপ-আপ ব্লক করা হয়েছে। অনুগ্রহ করে পপ-আপ অনুমতি দিয়ে আবার চেষ্টা করুন।');
+    } catch (err) {
+      console.error('Google Sign-In Error:', err);
+      const mapped = formatAuthErrorBn(err);
+      setAuthNotice(mapped.message);
+      setShowRedirectOption(mapped.canTryRedirect && !isInIframe());
     } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleGoogleSignInRedirect = async () => {
+    if (isInIframe()) {
+      setAuthNotice('প্রিভিউ ফ্রেমের ভেতরে রিডাইরেক্ট লগইন কাজ করে না। অ্যাপটি নতুন ট্যাবে খুলে লগইন করুন।');
+      return;
+    }
+    setIsSigningIn(true);
+    setAuthNotice(null);
+    try {
+      await googleSignInRedirect();
+    } catch (err) {
+      console.error('Google Redirect Sign-In Error:', err);
+      const mapped = formatAuthErrorBn(err);
+      setAuthNotice(mapped.message);
       setIsSigningIn(false);
     }
   };
@@ -392,29 +436,49 @@ export default function App() {
       });
       setBuilderForm({ form: saved, isNew: false, prevSlug: saved.slug });
 
-      // Automatically sync newly added column headers if Sheet is connected & token active
-      if (saved.sheetConfig?.connected && saved.sheetConfig.spreadsheetId && getAccessToken()) {
+      // Automatically sync newly added column headers via Apps Script or OAuth Sheet API
+      if (saved.sheetConfig?.connected) {
         try {
-          const syncRes = await syncSheetHeaders({
-            spreadsheetId: saved.sheetConfig.spreadsheetId,
-            sheetTitle: saved.sheetConfig.sheetTitle || 'Orders',
-            fields: saved.fields,
-          });
-          if (syncRes.addedColumns > 0) {
+          const scriptUrl = resolveAppsScriptUrl(
+            saved.sheetConfig.appsScriptUrl || settings?.appsScriptUrl,
+          );
+          let addedColumns = 0;
+          let headers: string[] = saved.sheetConfig.syncedColumns || [];
+          if (saved.sheetConfig.appsScriptUrl || !getAccessToken()) {
+            const syncRes = await callAppsScript(
+              {
+                action: 'sync_headers',
+                sheetTitle: saved.sheetConfig.sheetTitle || saved.name.slice(0, 40) || 'Orders',
+                fields: saved.fields,
+              },
+              scriptUrl,
+            );
+            addedColumns = Number(syncRes.addedColumns || 0);
+            headers = Array.isArray(syncRes.headers) ? syncRes.headers : headers;
+          } else if (saved.sheetConfig.spreadsheetId) {
+            const syncRes = await syncSheetHeaders({
+              spreadsheetId: saved.sheetConfig.spreadsheetId,
+              sheetTitle: saved.sheetConfig.sheetTitle || 'Orders',
+              fields: saved.fields,
+            });
+            addedColumns = syncRes.addedColumns;
+            headers = syncRes.headers;
+          }
+          if (addedColumns > 0) {
             const nextSheetConfig = {
               ...saved.sheetConfig,
-              syncedColumns: syncRes.headers,
+              syncedColumns: headers,
               lastSyncedAt: new Date().toISOString(),
             };
             await updateFormSheetConfig(saved.id, nextSheetConfig);
             setForms((prev) =>
               prev.map((f) => (f.id === saved.id ? { ...f, sheetConfig: nextSheetConfig } : f)),
             );
-            notify(`ফর্ম সংরক্ষিত হয়েছে ও Google Sheets-এ ${syncRes.addedColumns}টি নতুন কলাম যুক্ত হয়েছে!`, 'success');
+            notify(`ফর্ম সংরক্ষিত হয়েছে ও Google Sheets-এ ${addedColumns}টি নতুন কলাম যুক্ত হয়েছে!`, 'success');
             return;
           }
         } catch {
-          // Non-fatal if token expired; user can manually sync later
+          // Non-fatal; user can manually sync later
         }
       }
 
@@ -499,19 +563,31 @@ export default function App() {
       );
       notify('অর্ডারের অবস্থা আপডেট হয়েছে।', 'success');
 
-      // Offer/execute Google Sheet row status sync if already synced & token present
+      // Sync status to Google Sheet via Apps Script or OAuth Sheet API
       const parentForm = forms.find((f) => f.id === order.formId);
-      if (order.sheetSynced && parentForm?.sheetConfig?.connected && getAccessToken()) {
-        try {
+      const sheetTitle = parentForm?.sheetConfig?.sheetTitle || parentForm?.name?.slice(0, 40) || 'Orders';
+      try {
+        if (parentForm?.sheetConfig?.appsScriptUrl || !getAccessToken()) {
+          await callAppsScript(
+            {
+              action: 'update_status',
+              sheetTitle,
+              submissionId: order.id,
+              uidValue: order.uidValue || '',
+              status,
+            },
+            parentForm?.sheetConfig?.appsScriptUrl || settings?.appsScriptUrl,
+          );
+        } else if (order.sheetSynced && parentForm?.sheetConfig?.connected) {
           await updateSheetRowStatus({
             spreadsheetId: parentForm.sheetConfig.spreadsheetId,
-            sheetTitle: parentForm.sheetConfig.sheetTitle || 'Orders',
+            sheetTitle,
             submissionId: order.id,
             status,
           });
-        } catch {
-          // silent non-blocking if row was manually moved
         }
+      } catch {
+        // silent non-blocking if row was manually moved
       }
     } catch {
       notify('স্ট্যাটাস আপডেট করা যায়নি।', 'error');
@@ -560,6 +636,38 @@ export default function App() {
       notify('Google সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে পুনরায় সংযুক্ত করুন।', 'error');
     } else {
       notify(err?.message || 'Google Sheets অপারেশন ব্যর্থ হয়েছে।', 'error');
+    }
+  };
+
+  const handleConnectViaAppsScript = async (form: DynamicForm) => {
+    try {
+      const scriptUrl = resolveAppsScriptUrl(settings?.appsScriptUrl);
+      const sheetTitle = form.sheetConfig?.sheetTitle || form.name.slice(0, 40) || 'Orders';
+      const res = await callAppsScript(
+        {
+          action: 'sync_headers',
+          sheetTitle,
+          fields: form.fields,
+        },
+        scriptUrl,
+      );
+      const nextConfig: DynamicForm['sheetConfig'] = {
+        connected: true,
+        mode: 'worksheet',
+        spreadsheetId: settings?.masterSpreadsheetId || DEFAULT_SPREADSHEET_ID,
+        spreadsheetUrl: res.spreadsheetUrl || settings?.masterSpreadsheetUrl || DEFAULT_SPREADSHEET_URL,
+        sheetTitle: res.sheetTitle || sheetTitle,
+        syncedColumns: Array.isArray(res.headers) ? res.headers : [],
+        lastSyncedAt: new Date().toISOString(),
+        appsScriptUrl: scriptUrl,
+      };
+      await updateFormSheetConfig(form.id, nextConfig);
+      setForms((prev) =>
+        prev.map((f) => (f.id === form.id ? { ...f, sheetConfig: nextConfig } : f)),
+      );
+      notify(`"${nextConfig.sheetTitle}" ট্যাব Apps Script-এর মাধ্যমে সংযুক্ত হয়েছে!`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Apps Script ট্যাব সংযুক্ত করা যায়নি।', 'error');
     }
   };
 
@@ -637,14 +745,31 @@ export default function App() {
       loading: false,
       action: async () => {
         try {
-          const res = await syncSheetHeaders({
-            spreadsheetId: form.sheetConfig.spreadsheetId,
-            sheetTitle: form.sheetConfig.sheetTitle || 'Orders',
-            fields: form.fields,
-          });
+          let headers: string[] = [];
+          let addedColumns = 0;
+          if (form.sheetConfig?.appsScriptUrl || !getAccessToken()) {
+            const res = await callAppsScript(
+              {
+                action: 'sync_headers',
+                sheetTitle: form.sheetConfig.sheetTitle || form.name.slice(0, 40) || 'Orders',
+                fields: form.fields,
+              },
+              form.sheetConfig?.appsScriptUrl || settings?.appsScriptUrl,
+            );
+            headers = Array.isArray(res.headers) ? res.headers : [];
+            addedColumns = Number(res.addedColumns || 0);
+          } else {
+            const res = await syncSheetHeaders({
+              spreadsheetId: form.sheetConfig.spreadsheetId,
+              sheetTitle: form.sheetConfig.sheetTitle || 'Orders',
+              fields: form.fields,
+            });
+            headers = res.headers;
+            addedColumns = res.addedColumns;
+          }
           const nextConfig = {
             ...form.sheetConfig,
-            syncedColumns: res.headers,
+            syncedColumns: headers,
             lastSyncedAt: new Date().toISOString(),
           };
           await updateFormSheetConfig(form.id, nextConfig);
@@ -652,8 +777,8 @@ export default function App() {
             prev.map((f) => (f.id === form.id ? { ...f, sheetConfig: nextConfig } : f)),
           );
           notify(
-            res.addedColumns > 0
-              ? `${res.addedColumns}টি নতুন কলাম Google Sheet-এ যুক্ত হয়েছে।`
+            addedColumns > 0
+              ? `${addedColumns}টি নতুন কলাম Google Sheet-এ যুক্ত হয়েছে।`
               : 'সব কলাম ইতিমধ্যে আপডেট আছে।',
             'success',
           );
@@ -680,23 +805,42 @@ export default function App() {
       action: async () => {
         setSyncingSheets(true);
         try {
-          const res = await syncSubmissionsBatchToSheet({
-            spreadsheetId: form.sheetConfig.spreadsheetId,
-            sheetTitle: form.sheetConfig.sheetTitle || 'Orders',
-            fields: form.fields,
-            submissions: formOrders,
-          });
-          await markSubmissionsSynced(
-            form.id,
-            res.synced.map((s) => ({ id: s.id, rowNumber: s.rowNumber })),
-          );
-          const syncedSet = new Set(res.synced.map((s) => s.id));
+          let syncedItems: Array<{ id: string; rowNumber: number }> = [];
+          let appendedCount = 0;
+          let skipped = 0;
+          if (form.sheetConfig?.appsScriptUrl || !getAccessToken()) {
+            const res = await callAppsScript(
+              {
+                action: 'sync_batch',
+                sheetTitle: form.sheetConfig.sheetTitle || form.name.slice(0, 40) || 'Orders',
+                fields: form.fields,
+                submissions: formOrders,
+              },
+              form.sheetConfig?.appsScriptUrl || settings?.appsScriptUrl,
+            );
+            const ids: string[] = Array.isArray(res.synced) ? res.synced : [];
+            syncedItems = ids.map((id, idx) => ({ id, rowNumber: idx + 2 }));
+            appendedCount = ids.length;
+            skipped = Number(res.skipped || 0);
+          } else {
+            const res = await syncSubmissionsBatchToSheet({
+              spreadsheetId: form.sheetConfig.spreadsheetId,
+              sheetTitle: form.sheetConfig.sheetTitle || 'Orders',
+              fields: form.fields,
+              submissions: formOrders,
+            });
+            syncedItems = res.synced.map((s) => ({ id: s.id, rowNumber: s.rowNumber }));
+            appendedCount = res.appendedCount;
+            skipped = res.skipped;
+          }
+          await markSubmissionsSynced(form.id, syncedItems);
+          const syncedSet = new Set(syncedItems.map((s) => s.id));
           setOrders((prev) =>
             prev.map((o) => (syncedSet.has(o.id) ? { ...o, sheetSynced: true } : o)),
           );
           notify(
-            `${res.appendedCount}টি নতুন অর্ডার Google Sheets-এ সিঙ্ক হয়েছে${
-              res.skipped > 0 ? ` (${res.skipped}টি ডুপ্লিকেট এড়ানো হয়েছে)` : ''
+            `${appendedCount}টি নতুন অর্ডার Google Sheets-এ সিঙ্ক হয়েছে${
+              skipped > 0 ? ` (${skipped}টি ডুপ্লিকেট এড়ানো হয়েছে)` : ''
             }।`,
             'success',
           );
@@ -718,11 +862,6 @@ export default function App() {
     );
     if (targetForms.length === 0) {
       notify('সিঙ্ক করার মতো নতুন কোনো অর্ডার নেই।', 'info');
-      return;
-    }
-    if (!getAccessToken()) {
-      notify('Google Sheets সিঙ্ক করতে পুনরায় Google লগইন করুন।', 'error');
-      setHasGoogleToken(false);
       return;
     }
     handleSyncOrdersForForm(targetForms[0]);
@@ -809,6 +948,8 @@ export default function App() {
     return (
       <SignedOutScreen
         onSignIn={handleGoogleSignIn}
+        onSignInRedirect={handleGoogleSignInRedirect}
+        showRedirectOption={showRedirectOption}
         isSigningIn={isSigningIn}
         notice={authNotice}
         darkMode={darkMode}
@@ -1090,6 +1231,7 @@ export default function App() {
               settings={settings}
               hasGoogleToken={hasGoogleToken}
               onReconnectGoogle={handleGoogleSignIn}
+              onConnectViaAppsScript={handleConnectViaAppsScript}
               onCreateDedicatedSheet={handleCreateDedicatedSheet}
               onAddWorksheetToMaster={handleAddWorksheetToMaster}
               onSyncHeaders={handleSyncHeadersForForm}

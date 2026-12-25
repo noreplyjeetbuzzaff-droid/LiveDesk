@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
+  callAppsScript,
   requestServerUid,
   validateSubmissionOnServer,
 } from '../lib/api';
@@ -248,6 +249,31 @@ export function PublicFormView({
         idempotencyKey,
         dedupeHash: serverCheck.dedupeHash,
         submittedByUid: currentUser?.uid,
+      });
+
+      // Automatically forward submission to Google Sheets via Apps Script (non-blocking)
+      const sheetTitle = (form.sheetConfig?.sheetTitle || form.name || 'Orders').slice(0, 80);
+      callAppsScript(
+        {
+          action: 'submit',
+          sheetTitle,
+          formTitle: form.title,
+          fields: form.fields,
+          submission: {
+            id: saved.id,
+            uidValue: finalUidValue || saved.id,
+            displayDateTime: serverCheck.displayDateTime,
+            status: 'pending',
+            data: serverCheck.sanitizedData,
+            fieldLabels: form.fields.reduce<Record<string, string>>((acc, f) => {
+              acc[f.id] = f.label;
+              return acc;
+            }, {}),
+          },
+        },
+        form.sheetConfig?.appsScriptUrl,
+      ).catch((err) => {
+        console.warn('Apps Script auto-sync skipped:', err);
       });
 
       setSubmittedReceipt({
