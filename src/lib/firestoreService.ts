@@ -114,6 +114,14 @@ function buildSafeFormPayload(form: DynamicForm, isNew: boolean) {
       bannerSubtitle: String(form.design?.bannerSubtitle || '').slice(0, 180),
       successMessage: String(form.design?.successMessage || 'ধন্যবাদ! আপনার ফর্মটি সফলভাবে জমা হয়েছে।').slice(0, 300),
       showProgressBar: Boolean(form.design?.showProgressBar),
+      headerStyle:
+        form.design?.headerStyle === 'solid' || form.design?.headerStyle === 'soft'
+          ? form.design.headerStyle
+          : 'bar',
+      headerAlign: form.design?.headerAlign === 'center' ? 'center' : 'left',
+      ...(form.design?.headerLogoUrl
+        ? { headerLogoUrl: String(form.design.headerLogoUrl).trim().slice(0, 300) }
+        : {}),
     },
     uidConfig: {
       enabled: Boolean(form.uidConfig?.enabled),

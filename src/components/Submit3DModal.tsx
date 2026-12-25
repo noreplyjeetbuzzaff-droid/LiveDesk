@@ -20,8 +20,8 @@ const STAGE_COPY: Record<SubmitStage, { title: string; subtitle: string; progres
     progress: '72%',
   },
   syncing: {
-    title: 'Google Sheets-এ পাঠানো হচ্ছে',
-    subtitle: 'প্রায় সম্পন্ন! আপনার রসিদ তৈরি করা হচ্ছে...',
+    title: 'অর্ডার কনফার্ম করা হচ্ছে',
+    subtitle: 'আপনার অর্ডারটি নিশ্চিত করা হচ্ছে, অনুগ্রহ করে একটু অপেক্ষা করুন...',
     progress: '94%',
   },
 };

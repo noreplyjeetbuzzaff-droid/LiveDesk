@@ -3,7 +3,9 @@ import {
   CheckCircle2,
   Download,
   Eye,
+  EyeOff,
   FileSpreadsheet,
+  KeyRound,
   Search,
   Trash2,
   X,
@@ -50,6 +52,9 @@ export function OrdersView({
   const [draftNotes, setDraftNotes] = useState('');
   const [draftStatus, setDraftStatus] = useState<SubmissionStatus>('pending');
   const [savingDetail, setSavingDetail] = useState(false);
+  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [expectedPassword, setExpectedPassword] = useState('');
+  const [verifyFeedback, setVerifyFeedback] = useState<{ matched: boolean; text: string } | null>(null);
 
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -84,6 +89,61 @@ export function OrdersView({
     setDraftNotes(order.notes || '');
     setDraftStatus(order.status);
     setEditMode(false);
+    setRevealedPasswords({});
+    setExpectedPassword('');
+    setVerifyFeedback(null);
+  };
+
+  const isPasswordField = (order: FormSubmission, fid: string, val: any): boolean => {
+    const parent = forms.find((f) => f.id === order.formId);
+    const meta = parent?.fields.find((f) => f.id === fid);
+    if (meta?.type === 'password') return true;
+    const lbl = String(order.fieldLabels?.[fid] || '').toLowerCase();
+    if (lbl.includes('পাসওয়ার্ড') || lbl.includes('পাসওয়ার্ড') || lbl.includes('password')) return true;
+    if (typeof val === 'string' && (val.startsWith('scrypt:') || val.startsWith('sha256:'))) return true;
+    return false;
+  };
+
+  const handleVerifyPasswordMatch = async (order: FormSubmission, passwordFieldId: string, storedVal: any) => {
+    const candidate = expectedPassword.trim();
+    if (!candidate) {
+      setVerifyFeedback({ matched: false, text: 'যাচাই করতে প্রত্যাশিত পাসওয়ার্ডটি লিখুন।' });
+      return;
+    }
+    const storedStr = String(storedVal ?? '');
+    if (storedStr.startsWith('scrypt:')) {
+      setVerifyFeedback({
+        matched: false,
+        text: 'এটি পুরোনো এনক্রিপ্টেড পাসওয়ার্ড; সরাসরি মিলানো যাবে না।',
+      });
+      return;
+    }
+    if (storedStr.startsWith('sha256:')) {
+      try {
+        const buf = new TextEncoder().encode(candidate);
+        const digest = await crypto.subtle.digest('SHA-256', buf);
+        const hex = Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+        const ok = storedStr === `sha256:${hex.slice(0, 48)}`;
+        setVerifyFeedback({
+          matched: ok,
+          text: ok
+            ? 'পাসওয়ার্ড মিলেছে! এখন অর্ডার কনফার্ম করতে পারেন।'
+            : 'পাসওয়ার্ড মিলেনি। আবার পরীক্ষা করুন।',
+        });
+      } catch {
+        setVerifyFeedback({ matched: false, text: 'যাচাই করতে সমস্যা হয়েছে।' });
+      }
+      return;
+    }
+    const ok = storedStr === candidate;
+    setVerifyFeedback({
+      matched: ok,
+      text: ok
+        ? 'পাসওয়ার্ড মিলেছে! এখন অর্ডার কনফার্ম করতে পারেন।'
+        : `পাসওয়ার্ড মিলেনি। (গ্রাহকের দেওয়া মান: ${revealedPasswords[passwordFieldId] ? storedStr : 'লুকানো আছে'})`,
+    });
   };
 
   const handleSaveDetails = async () => {
@@ -102,8 +162,15 @@ export function OrdersView({
 
   const getPrimarySummary = (order: FormSubmission) => {
     const entries = Object.entries(order.data || {});
-    for (const [, val] of entries) {
-      if (typeof val === 'string' && val.trim() && val !== order.uidValue && !val.startsWith('scrypt:')) {
+    for (const [key, val] of entries) {
+      if (isPasswordField(order, key, val)) continue;
+      if (
+        typeof val === 'string' &&
+        val.trim() &&
+        val !== order.uidValue &&
+        !val.startsWith('scrypt:') &&
+        !val.startsWith('sha256:')
+      ) {
         return val.trim();
       }
     }
@@ -391,13 +458,16 @@ export function OrdersView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {Object.entries(draftData).map(([fid, val]) => {
                   const label = selectedOrder.fieldLabels?.[fid] || fid;
-                  const isPasswordHash = typeof val === 'string' && val.startsWith('scrypt:');
+                  const isPwd = isPasswordField(selectedOrder, fid, val);
+                  const isLegacyHash =
+                    typeof val === 'string' && (val.startsWith('scrypt:') || val.startsWith('sha256:'));
+                  const isRevealed = Boolean(revealedPasswords[fid]);
                   const isFile =
                     val && typeof val === 'object' && !Array.isArray(val) && val.__kind === 'file';
                   return (
                     <div
                       key={fid}
-                      className={isFile ? 'sm:col-span-2' : ''}
+                      className={isFile || isPwd ? 'sm:col-span-2' : ''}
                     >
                       <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">{label}</p>
                       {isFile ? (
@@ -418,10 +488,90 @@ export function OrdersView({
                             </p>
                           </div>
                         </div>
-                      ) : isPasswordHash ? (
-                        <p className="text-xs font-mono text-slate-500 italic">
-                          এনক্রিপ্টেড পাসওয়ার্ড (নিরাপত্তার জন্য গোপন রাখা হয়েছে)
-                        </p>
+                      ) : isPwd ? (
+                        <div className="p-3.5 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/30 space-y-3">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <KeyRound className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                              <span className="text-sm font-mono font-semibold text-slate-900 dark:text-white break-all">
+                                {isLegacyHash
+                                  ? 'পুরোনো হ্যাশড পাসওয়ার্ড'
+                                  : isRevealed
+                                  ? String(val ?? '') || '—'
+                                  : '••••••••'}
+                              </span>
+                            </div>
+                            {!isLegacyHash && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedPasswords((prev) => ({
+                                    ...prev,
+                                    [fid]: !prev[fid],
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                              >
+                                {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                {isRevealed ? 'লুকান' : 'দেখুন'}
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={expectedPassword}
+                              onChange={(e) => {
+                                setExpectedPassword(e.target.value);
+                                setVerifyFeedback(null);
+                              }}
+                              placeholder="সঠিক পাসওয়ার্ড লিখে মিলিয়ে দেখুন..."
+                              className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleVerifyPasswordMatch(selectedOrder, fid, val)}
+                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-medium whitespace-nowrap"
+                            >
+                              পাসওয়ার্ড যাচাই
+                            </button>
+                          </div>
+
+                          {verifyFeedback && (
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                              <p
+                                className={`text-xs font-semibold ${
+                                  verifyFeedback.matched
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-red-600 dark:text-red-400'
+                                }`}
+                              >
+                                {verifyFeedback.text}
+                              </p>
+                              {verifyFeedback.matched && selectedOrder.status !== 'approved' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const confirmNote = draftNotes
+                                      ? `${draftNotes} | পাসওয়ার্ড যাচাই সফল — অর্ডার কনফার্মড`
+                                      : 'পাসওয়ার্ড যাচাই সফল — অর্ডার কনফার্মড';
+                                    setDraftStatus('approved');
+                                    setDraftNotes(confirmNote);
+                                    onUpdateStatus(selectedOrder, 'approved', confirmNote);
+                                    setSelectedOrder((prev) =>
+                                      prev ? { ...prev, status: 'approved', notes: confirmNote } : null,
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  অর্ডার কনফার্ম করুন
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       ) : editMode && typeof val !== 'object' ? (
                         <input
                           type="text"

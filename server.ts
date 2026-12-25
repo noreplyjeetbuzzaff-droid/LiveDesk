@@ -433,17 +433,18 @@ function createApp() {
         }
 
         if (type === 'password') {
-          const strVal = typeof val === 'string' ? val : '';
+          const strVal = typeof val === 'string' ? val.trim() : '';
           if (required && !strVal) {
             fieldErrors[fid] = `${label} পূরণ করা আবশ্যক।`;
             continue;
           }
-          if (strVal && strVal.length < 6) {
-            fieldErrors[fid] = `${label} কমপক্ষে ৬ অক্ষরের হতে হবে।`;
+          const minLen = Number(field.validation?.minLength || 0);
+          if (strVal && minLen > 0 && strVal.length < minLen) {
+            fieldErrors[fid] = `${label} কমপক্ষে ${minLen} অক্ষরের হতে হবে।`;
             continue;
           }
-          // Never store plaintext passwords in Firestore or Google Sheets
-          sanitizedData[fid] = strVal ? hashPassword(strVal) : '';
+          // Stored inside admin-only Firestore submissions collection so admin can view & verify before confirming order
+          sanitizedData[fid] = strVal;
           continue;
         }
 

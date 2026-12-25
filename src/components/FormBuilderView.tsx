@@ -402,24 +402,66 @@ export function FormBuilderView({
           }}
         >
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            {/* Accent Top Bar inside Form Card */}
-            <div
-              className="h-1.5 w-full"
-              style={{ backgroundColor: form.design.primaryColor || '#0F766E' }}
-            />
-            <div className="p-6 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {form.design.bannerSubtitle || form.category || 'অনলাইন ফর্ম'}
-              </p>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                {form.title || 'ফর্মের শিরোনাম'}
-              </h2>
-              {form.description && (
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  {form.description}
-                </p>
-              )}
-            </div>
+            {/* Customizable Form Header */}
+            {(() => {
+              const accent = form.design.primaryColor || '#0F766E';
+              const hStyle = form.design.headerStyle || 'bar';
+              const isCenter = form.design.headerAlign === 'center';
+              const solidBg = hStyle === 'solid';
+              const softBg = hStyle === 'soft';
+              return (
+                <>
+                  {hStyle === 'bar' && (
+                    <div className="h-1.5 w-full" style={{ backgroundColor: accent }} />
+                  )}
+                  <div
+                    style={
+                      solidBg
+                        ? { backgroundColor: accent }
+                        : softBg
+                        ? { backgroundColor: `${accent}14` }
+                        : undefined
+                    }
+                    className={`p-6 border-b border-slate-100 dark:border-slate-800 space-y-2 ${
+                      isCenter ? 'text-center' : 'text-left'
+                    }`}
+                  >
+                    {form.design.headerLogoUrl && (
+                      <img
+                        src={form.design.headerLogoUrl}
+                        alt="ফর্ম লোগো"
+                        className={`h-12 w-auto object-contain rounded-md ${
+                          isCenter ? 'mx-auto' : ''
+                        }`}
+                      />
+                    )}
+                    <p
+                      className={`text-xs font-medium ${
+                        solidBg ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {form.design.bannerSubtitle || form.category || 'অনলাইন ফর্ম'}
+                    </p>
+                    <h2
+                      className={`text-xl font-bold ${
+                        solidBg ? 'text-white' : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      {form.title || 'ফর্মের শিরোনাম'}
+                    </h2>
+                    {form.description && (
+                      <p
+                        className={`text-sm leading-relaxed ${
+                          solidBg ? 'text-white/90' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {form.description}
+                      </p>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
 
             {canvasMode === 'preview' ? (
               <div className="p-6 space-y-4">
@@ -993,6 +1035,23 @@ export function FormBuilderView({
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    হেডার সাব-টাইটেল / ট্যাগলাইন
+                  </label>
+                  <input
+                    type="text"
+                    value={form.design.bannerSubtitle}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        design: { ...prev.design, bannerSubtitle: e.target.value },
+                      }))
+                    }
+                    placeholder="যেমন: দ্রুত অর্ডার ফর্ম"
+                    className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
                     ফর্মের শিরোনাম (পাবলিক হেডিং)
                   </label>
                   <input
@@ -1011,6 +1070,68 @@ export function FormBuilderView({
                     value={form.description || ''}
                     onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      হেডার স্টাইল
+                    </label>
+                    <select
+                      value={form.design.headerStyle || 'bar'}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          design: {
+                            ...prev.design,
+                            headerStyle: e.target.value as 'bar' | 'solid' | 'soft',
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                    >
+                      <option value="bar">সাদা হেডার + কালার বার</option>
+                      <option value="solid">রঙিন ব্যানার হেডার</option>
+                      <option value="soft">হালকা টিন্ট হেডার</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      অ্যালাইনমেন্ট
+                    </label>
+                    <select
+                      value={form.design.headerAlign || 'left'}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          design: {
+                            ...prev.design,
+                            headerAlign: e.target.value as 'left' | 'center',
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                    >
+                      <option value="left">বামে</option>
+                      <option value="center">মাঝে (Center)</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                    হেডার লোগো / ব্যানার ইমেজ URL (ঐচ্ছিক)
+                  </label>
+                  <input
+                    type="url"
+                    value={form.design.headerLogoUrl || ''}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        design: { ...prev.design, headerLogoUrl: e.target.value },
+                      }))
+                    }
+                    placeholder="https://example.com/logo.png"
+                    className="w-full px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   />
                 </div>
                 <div>

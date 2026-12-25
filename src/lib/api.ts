@@ -93,8 +93,7 @@ async function buildFallbackValidation(params: {
     }
 
     if (field.type === 'password') {
-      const str = typeof rawVal === 'string' ? rawVal : '';
-      sanitizedData[field.id] = str ? `sha256:${(await hashTextSha256(str)).slice(0, 48)}` : '';
+      sanitizedData[field.id] = typeof rawVal === 'string' ? rawVal.trim() : '';
       continue;
     }
 

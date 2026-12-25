@@ -69,6 +69,9 @@ export interface FormDesign {
   bannerSubtitle: string;
   successMessage: string;
   showProgressBar: boolean;
+  headerStyle?: 'bar' | 'solid' | 'soft';
+  headerAlign?: 'left' | 'center';
+  headerLogoUrl?: string;
 }
 
 export interface FormUidConfig {

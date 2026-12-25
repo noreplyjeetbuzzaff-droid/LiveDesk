@@ -295,7 +295,7 @@ export function PublicFormView({
         submissionId: saved.id,
         uidValue: finalUidValue || saved.id,
         dateTime: serverCheck.displayDateTime,
-        message: form.design.successMessage || 'আপনার ফর্মটি সফলভাবে জমা হয়েছে!',
+        message: form.design.successMessage || 'ধন্যবাদ! আপনার অর্ডারটি কনফার্মেশনের জন্য সফলভাবে গ্রহণ করা হয়েছে।',
       });
     } catch (err: any) {
       console.error('Public submission error:', err);
@@ -444,23 +444,65 @@ export function PublicFormView({
               noValidate
               className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
             >
-              <div
-                className="h-1.5 w-full"
-                style={{ backgroundColor: form.design.primaryColor || '#0F766E' }}
-              />
-              <div className="p-6 sm:p-8 border-b border-slate-100 dark:border-slate-800 space-y-2">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {form.design.bannerSubtitle || form.category || 'অনলাইন ফর্ম'}
-                </p>
-                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-tight">
-                  {form.title}
-                </h1>
-                {form.description && (
-                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed pt-1">
-                    {form.description}
-                  </p>
-                )}
-              </div>
+              {(() => {
+                const accent = form.design.primaryColor || '#0F766E';
+                const hStyle = form.design.headerStyle || 'bar';
+                const isCenter = form.design.headerAlign === 'center';
+                const solidBg = hStyle === 'solid';
+                const softBg = hStyle === 'soft';
+                return (
+                  <>
+                    {hStyle === 'bar' && (
+                      <div className="h-1.5 w-full" style={{ backgroundColor: accent }} />
+                    )}
+                    <div
+                      style={
+                        solidBg
+                          ? { backgroundColor: accent }
+                          : softBg
+                          ? { backgroundColor: `${accent}14` }
+                          : undefined
+                      }
+                      className={`p-6 sm:p-8 border-b border-slate-100 dark:border-slate-800 space-y-2.5 ${
+                        isCenter ? 'text-center' : 'text-left'
+                      }`}
+                    >
+                      {form.design.headerLogoUrl && (
+                        <img
+                          src={form.design.headerLogoUrl}
+                          alt={form.title}
+                          className={`h-14 w-auto object-contain rounded-lg ${
+                            isCenter ? 'mx-auto' : ''
+                          }`}
+                        />
+                      )}
+                      <p
+                        className={`text-xs font-medium ${
+                          solidBg ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {form.design.bannerSubtitle || form.category || 'অনলাইন ফর্ম'}
+                      </p>
+                      <h1
+                        className={`text-2xl sm:text-3xl font-bold leading-tight ${
+                          solidBg ? 'text-white' : 'text-slate-900 dark:text-white'
+                        }`}
+                      >
+                        {form.title}
+                      </h1>
+                      {form.description && (
+                        <p
+                          className={`text-sm leading-relaxed pt-1 ${
+                            solidBg ? 'text-white/90' : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {form.description}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
 
               <div className="p-6 sm:p-8 space-y-6">
                 {globalError && (
