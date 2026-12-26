@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
-  CheckCircle2,
   Copy,
   ExternalLink,
   FileText,

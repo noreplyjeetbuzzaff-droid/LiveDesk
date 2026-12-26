@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Check,
   Copy,
-  FileText,
   Globe,
   Loader2,
   MessageCircle,
@@ -38,6 +37,7 @@ import type {
   LiveChatSession,
   LiveChatSettings,
 } from '../types/form';
+import { InlineChatFormCard } from './InlineChatFormCard';
 import { PublicFormView } from './PublicFormView';
 
 interface LiveChatWidgetViewProps {
@@ -775,7 +775,7 @@ export function LiveChatWidgetView({
                         referrerPolicy="no-referrer"
                         className="w-7 h-7 rounded-full object-cover border border-indigo-100 bg-slate-100 shrink-0 mt-0.5"
                       />
-                      <div className="max-w-[84%] space-y-2">
+                      <div className={isFormLink ? 'w-full max-w-[92%] space-y-2' : 'max-w-[84%] space-y-2'}>
                         <p className="text-[11px] font-medium text-slate-500">
                           {msg.senderName || `${brand} · ${assignedAgent.name}`}
                         </p>
@@ -789,35 +789,31 @@ export function LiveChatWidgetView({
                             />
                           )}
                           {isFormLink ? (
-                            <div className="rounded-xl border border-[#C7D2FE] bg-[#F5F3FF] p-3.5 space-y-2.5 shadow-sm">
-                              <div className="flex items-start gap-2.5">
-                                <div
-                                  className="w-9 h-9 rounded-lg text-white flex items-center justify-center shrink-0"
-                                  style={{ backgroundColor: accent }}
-                                >
-                                  <FileText className="w-4 h-4" />
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="text-xs font-bold text-slate-900">
-                                    {msg.formTitle || 'অনলাইন ফর্ম'}
-                                  </p>
-                                  <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
-                                    {msg.text}
-                                  </p>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenFormSlug(msg.formSlug || null);
-                                  setOpenFormTitle(msg.formTitle || 'ফর্ম পূরণ');
-                                }}
-                                className="w-full py-2 px-3 rounded-lg text-white text-xs font-bold transition-opacity hover:opacity-95"
-                                style={{ backgroundColor: accent }}
-                              >
-                                ফর্ম খুলুন ও সাবমিট করুন
-                              </button>
-                            </div>
+                            <InlineChatFormCard
+                              formSlug={msg.formSlug || ''}
+                              fallbackTitle={msg.formTitle || 'অনলাইন ফর্ম'}
+                              promptText={msg.text}
+                              accentColor={accent}
+                              currentUser={currentUser}
+                              onExpandFullScreen={(slug, title) => {
+                                setOpenFormSlug(slug);
+                                setOpenFormTitle(title);
+                              }}
+                              onSubmitted={async (uidValue, fTitle) => {
+                                if (!sessionId) return;
+                                try {
+                                  await sendLiveChatMessage({
+                                    sessionId,
+                                    sender: 'visitor',
+                                    senderName: sessionData?.visitorName || 'কাস্টমার',
+                                    text: `✅ "${fTitle}" ফর্মটি সফলভাবে সাবমিট করেছি। অর্ডার/টিকিট আইডি: ${uidValue}`,
+                                    messageType: 'text',
+                                  });
+                                } catch {
+                                  // non-fatal confirmation message
+                                }
+                              }}
+                            />
                           ) : (
                             <p>{msg.text}</p>
                           )}

@@ -1207,8 +1207,9 @@ export default function App() {
       : NAV_ITEMS.find((n) => n.id === nav)?.label || 'ড্যাশবোর্ড';
 
   const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
-  const primaryNav = NAV_ITEMS.slice(0, 5);
-  const secondaryNav = NAV_ITEMS.slice(5);
+  const primaryNav = NAV_ITEMS.filter((n) => n.id === 'overview' || n.id === 'forms' || n.id === 'orders');
+  const supportNav = NAV_ITEMS.filter((n) => n.id === 'livechat');
+  const secondaryNav = NAV_ITEMS.filter((n) => n.id === 'templates' || n.id === 'sheets' || n.id === 'settings');
   const adminInitial = (user.displayName || user.email || 'A').trim().charAt(0).toUpperCase();
 
   const renderNavButton = (item: (typeof NAV_ITEMS)[number], compact = false) => {
@@ -1234,29 +1235,25 @@ export default function App() {
           if (item.id !== 'orders') setOrdersInitialForm('all');
           if (compact) setMobileMenuOpen(false);
         }}
-        className={`group relative w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+        className={`group w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
           active
-            ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
+            ? 'bg-slate-900 text-white dark:bg-blue-600/20 dark:text-blue-200'
             : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
         }`}
       >
-        {active && (
-          <span
-            aria-hidden="true"
-            className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-blue-600 dark:bg-blue-400"
-          />
-        )}
-        <span className="flex items-center gap-3 min-w-0">
+        <span className="flex items-center gap-2.5 min-w-0">
           <Icon className="w-4 h-4 shrink-0" />
           <span className="truncate">{item.label}</span>
         </span>
         {countLabel && (
           <span
             className={`text-[11px] font-semibold tabular-nums shrink-0 ${
-              item.id === 'orders' && pendingOrdersCount > 0
+              active
+                ? 'text-slate-200 dark:text-blue-200'
+                : item.id === 'orders' && pendingOrdersCount > 0
                 ? 'text-amber-600 dark:text-amber-400'
-                : active
-                ? 'text-blue-600 dark:text-blue-300'
+                : item.id === 'livechat' && liveChatUnread > 0
+                ? 'text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-400 dark:text-slate-500'
             }`}
           >
@@ -1288,12 +1285,19 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 px-3 py-5 space-y-6 overflow-y-auto">
+        <nav className="flex-1 px-3 py-5 space-y-5 overflow-y-auto">
           <div className="space-y-1">
             <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
               মূল ব্যবস্থাপনা
             </p>
             {primaryNav.map((item) => renderNavButton(item))}
+          </div>
+
+          <div className="space-y-1">
+            <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              কাস্টমার সাপোর্ট
+            </p>
+            {supportNav.map((item) => renderNavButton(item))}
           </div>
 
           <div className="space-y-1">
@@ -1365,6 +1369,12 @@ export default function App() {
               </div>
               <div className="space-y-1">
                 <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                  কাস্টমার সাপোর্ট
+                </p>
+                {supportNav.map((item) => renderNavButton(item, true))}
+              </div>
+              <div className="space-y-1">
+                <p className="px-3 pb-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
                   ইন্টিগ্রেশন ও সেটিংস
                 </p>
                 {secondaryNav.map((item) => renderNavButton(item, true))}
@@ -1411,12 +1421,27 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {nav !== 'livechat' && (
+              <button
+                type="button"
+                onClick={() => setNav('livechat')}
+                title="লাইভ চ্যাট খুলুন"
+                className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                {liveChatUnread > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {liveChatUnread > 9 ? '9+' : liveChatUnread}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={loadWorkspaceData}
               disabled={dataLoading}
               title="ডাটা রিফ্রেশ করুন"
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -1424,7 +1449,7 @@ export default function App() {
               type="button"
               onClick={() => setDarkMode((v) => !v)}
               aria-label="থিম পরিবর্তন"
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -1432,7 +1457,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={startBlankForm}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
                 <span className="hidden sm:inline">নতুন ফর্ম</span>
@@ -1448,10 +1473,12 @@ export default function App() {
               forms={forms}
               orders={orders}
               loading={dataLoading}
+              liveChatUnread={liveChatUnread}
               onCreateNew={startBlankForm}
               onOpenTemplates={() => setNav('templates')}
               onOpenOrders={() => setNav('orders')}
               onOpenSheets={() => setNav('sheets')}
+              onOpenLiveChat={() => setNav('livechat')}
               onSelectForm={(f) => {
                 setBuilderForm({ form: f, isNew: false, prevSlug: f.slug });
                 setNav('builder');
