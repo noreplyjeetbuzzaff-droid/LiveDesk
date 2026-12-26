@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
+import { triggerLiveChatTelegramAlert } from '../lib/api';
 import {
   clearVisitorSessionId,
   closeLiveChatSession,
@@ -355,6 +356,15 @@ export function LiveChatWidgetView({
       setSessionId(newSid);
       setScreen('chat');
       setPrechatMessage('');
+      triggerLiveChatTelegramAlert({
+        sessionId: newSid,
+        visitorName,
+        visitorContact: prechatContact.trim(),
+        topic: 'অনলাইন কাস্টমার সার্ভিস',
+        text: msg,
+        messageType: 'text',
+        isNewChat: true,
+      }).catch(() => {});
       await pushMenuSystemMessage(newSid, 'root', 450);
     } catch {
       setPrechatError('চ্যাট শুরু করা যায়নি। দয়া করে আবার চেষ্টা করুন।');
@@ -377,6 +387,14 @@ export function LiveChatWidgetView({
         messageType: 'btn',
         topic: btn.label,
       });
+      triggerLiveChatTelegramAlert({
+        sessionId,
+        visitorName: sessionData?.visitorName || 'কাস্টমার',
+        visitorContact: sessionData?.visitorContact,
+        topic: btn.label,
+        text: btn.label,
+        messageType: 'btn',
+      }).catch(() => {});
       await pushMenuSystemMessage(sessionId, btn.next, 480);
     } catch {
       setErrorMsg('বার্তা পাঠানো যায়নি।');
@@ -421,6 +439,14 @@ export function LiveChatWidgetView({
         messageType: img ? 'image' : 'text',
         ...(img ? { imageDataUrl: img } : {}),
       });
+      triggerLiveChatTelegramAlert({
+        sessionId,
+        visitorName: sessionData?.visitorName || 'কাস্টমার',
+        visitorContact: sessionData?.visitorContact,
+        topic: sessionData?.topic,
+        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        messageType: img ? 'image' : 'text',
+      }).catch(() => {});
       setComposerText('');
       setPendingImageDataUrl(null);
       lastTypingSentRef.current = false;
@@ -801,17 +827,26 @@ export function LiveChatWidgetView({
                               }}
                               onSubmitted={async (uidValue, fTitle) => {
                                 if (!sessionId) return;
+                                const confirmText = `✅ "${fTitle}" ফর্মটি সফলভাবে সাবমিট করেছি। অর্ডার/টিকিট আইডি: ${uidValue}`;
                                 try {
                                   await sendLiveChatMessage({
                                     sessionId,
                                     sender: 'visitor',
                                     senderName: sessionData?.visitorName || 'কাস্টমার',
-                                    text: `✅ "${fTitle}" ফর্মটি সফলভাবে সাবমিট করেছি। অর্ডার/টিকিট আইডি: ${uidValue}`,
+                                    text: confirmText,
                                     messageType: 'text',
                                   });
                                 } catch {
                                   // non-fatal confirmation message
                                 }
+                                triggerLiveChatTelegramAlert({
+                                  sessionId,
+                                  visitorName: sessionData?.visitorName || 'কাস্টমার',
+                                  visitorContact: sessionData?.visitorContact,
+                                  topic: fTitle,
+                                  text: confirmText,
+                                  messageType: 'text',
+                                }).catch(() => {});
                               }}
                             />
                           ) : (

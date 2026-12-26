@@ -1312,6 +1312,95 @@ function createApp() {
     }
   });
 
+  // Live Chat Telegram Alerts (reads env vars first, falls back to runtime admin config)
+  const liveChatAlertBuckets = new Map<string, { count: number; resetAt: number }>();
+  const resolveLiveChatTelegramConfig = () => {
+    const envToken = String(process.env.LIVECHAT_TELEGRAM_BOT_TOKEN || '').trim();
+    const envChatId = String(process.env.LIVECHAT_TELEGRAM_CHAT_ID || '').trim();
+    if (TELEGRAM_TOKEN_RE.test(envToken) && TELEGRAM_CHAT_ID_RE.test(envChatId)) {
+      return { enabled: true, botToken: envToken, chatId: envChatId, source: 'env' as const };
+    }
+    const stored = readTelegramStore().livechat_alerts;
+    if (
+      stored &&
+      stored.enabled &&
+      TELEGRAM_TOKEN_RE.test(stored.botToken) &&
+      TELEGRAM_CHAT_ID_RE.test(stored.chatId)
+    ) {
+      return { enabled: true, botToken: stored.botToken, chatId: stored.chatId, source: 'saved' as const };
+    }
+    return { enabled: false, botToken: '', chatId: '', source: 'none' as const };
+  };
+
+  app.get('/api/livechat/telegram/status', (_req: Request, res: Response) => {
+    const resolved = resolveLiveChatTelegramConfig();
+    res.json({ ok: true, configured: resolved.enabled, source: resolved.source });
+  });
+
+  app.post('/api/livechat/telegram/notify', async (req: Request, res: Response) => {
+    const resolved = resolveLiveChatTelegramConfig();
+    if (!resolved.enabled) {
+      res.json({ ok: true, skipped: true, reason: 'not_configured' });
+      return;
+    }
+
+    const sessionId = String(req.body?.sessionId || '').trim().slice(0, 128);
+    if (!sessionId || !SAFE_TOKEN_RE.test(sessionId)) {
+      res.json({ ok: true, skipped: true, reason: 'invalid_session' });
+      return;
+    }
+
+    // Simple per-session rate limit (max 15 alerts per minute)
+    const now = Date.now();
+    if (liveChatAlertBuckets.size > 5000) {
+      liveChatAlertBuckets.clear();
+    }
+    const bucket = liveChatAlertBuckets.get(sessionId);
+    if (bucket && bucket.resetAt > now) {
+      if (bucket.count >= 15) {
+        res.status(429).json({ ok: false, error: 'Too many alerts' });
+        return;
+      }
+      bucket.count += 1;
+    } else {
+      liveChatAlertBuckets.set(sessionId, { count: 1, resetAt: now + 60_000 });
+    }
+
+    const visitorName = String(req.body?.visitorName || 'কাস্টমার').trim().slice(0, 100);
+    const visitorContact = String(req.body?.visitorContact || '').trim().slice(0, 120);
+    const topic = String(req.body?.topic || '').trim().slice(0, 120);
+    const messageType = String(req.body?.messageType || 'text').trim().slice(0, 24);
+    const isNewChat = Boolean(req.body?.isNewChat);
+    const text = String(req.body?.text || '').trim().slice(0, 1500);
+
+    const lines: string[] = [
+      isNewChat ? '💬 নতুন লাইভ চ্যাট শুরু হয়েছে!' : '📩 লাইভ চ্যাটে নতুন মেসেজ!',
+      `👤 নাম: ${visitorName}`,
+    ];
+    if (visitorContact) lines.push(`📞 যোগাযোগ/আইডি: ${visitorContact}`);
+    if (topic) lines.push(`🏷️ বিষয়: ${topic}`);
+    lines.push(`🕒 সময়: ${formatDhakaNow()}`);
+    lines.push('────────────────────');
+    if (messageType === 'image') {
+      lines.push(`🖼️ স্ক্রিনশট/ছবি: ${text || 'একটি ছবি পাঠানো হয়েছে'}`);
+    } else if (messageType === 'btn') {
+      lines.push(`🔘 বাটন নির্বাচন: ${text}`);
+    } else {
+      lines.push(text || 'নতুন মেসেজ');
+    }
+    lines.push('────────────────────');
+    lines.push(`🆔 সেশন: ${sessionId.slice(0, 24)}`);
+    lines.push('✅ অ্যাডমিন প্যানেলের লাইভ চ্যাট থেকে উত্তর দিন।');
+
+    try {
+      await sendTelegramText(resolved.botToken, resolved.chatId, lines.join('\n'));
+      res.json({ ok: true, sent: true });
+    } catch (err: any) {
+      console.warn(`Live chat Telegram alert failed for session=${sessionId.slice(0, 16)}:`, err?.message || 'unknown');
+      res.status(502).json({ ok: false, error: err?.message || 'Telegram অ্যালার্ট পাঠানো যায়নি।' });
+    }
+  });
+
   return app;
 }
 

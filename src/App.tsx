@@ -249,13 +249,17 @@ export default function App() {
       if (loadedForms.length > 0) {
         const loadedOrders = await fetchAllOrdersAcrossForms(loadedForms, 80);
         setOrders(loadedOrders);
-        // Non-blocking sync of every form's saved Telegram setup so notifications fire reliably after server restarts
-        Promise.allSettled(
-          loadedForms.map(async (f) => {
+        // Non-blocking sync of every form's + live chat's saved Telegram setup so notifications fire reliably after server restarts
+        Promise.allSettled([
+          ...loadedForms.map(async (f) => {
             const cfg = await fetchFormTelegramConfig(f.id);
             return { formId: f.id, ...cfg };
           }),
-        )
+          fetchFormTelegramConfig('livechat_alerts').then((cfg) => ({
+            formId: 'livechat_alerts',
+            ...cfg,
+          })),
+        ])
           .then((results) => {
             const validConfigs = results
               .filter(
@@ -278,6 +282,14 @@ export default function App() {
           .catch(() => {});
       } else {
         setOrders([]);
+        fetchFormTelegramConfig('livechat_alerts')
+          .then((cfg) => {
+            if (cfg.enabled || cfg.botToken || cfg.chatId) {
+              return syncTelegramConfigsBulkToServer([{ formId: 'livechat_alerts', ...cfg }]);
+            }
+            return 0;
+          })
+          .catch(() => {});
       }
     } catch (err: any) {
       notify('ডাটা লোড করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');

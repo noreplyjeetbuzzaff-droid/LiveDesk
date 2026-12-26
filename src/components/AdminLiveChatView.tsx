@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bell,
   Check,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   Globe,
   Info,
@@ -21,9 +24,19 @@ import {
 } from 'lucide-react';
 import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
 import {
+  checkLiveChatTelegramStatus,
+  saveTelegramConfigToServer,
+  testTelegramNotification,
+} from '../lib/api';
+import {
+  fetchFormTelegramConfig,
+  saveFormTelegramConfig,
+} from '../lib/firestoreService';
+import {
   ADMIN_QUICK_REPLIES,
   closeLiveChatSession,
   DEFAULT_LIVE_CHAT_SETTINGS,
+  deleteLiveChatMessage,
   deleteLiveChatSession,
   fetchLiveChatSettings,
   formatChatDateLabel,
@@ -94,6 +107,8 @@ export function AdminLiveChatView({
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<LiveChatMessage | null>(null);
+  const [deletingMsg, setDeletingMsg] = useState(false);
 
   const [rightPanelTab, setRightPanelTab] = useState<'info' | 'design'>('design');
   const [showMobileRightPanel, setShowMobileRightPanel] = useState(false);
@@ -101,6 +116,15 @@ export function AdminLiveChatView({
   const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [draftSettings, setDraftSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // Live Chat Telegram Alerts config (persisted in admin-only /formSecrets/livechat_alerts)
+  const [tgEnabled, setTgEnabled] = useState(false);
+  const [tgToken, setTgToken] = useState('');
+  const [tgChatId, setTgChatId] = useState('');
+  const [tgShowToken, setTgShowToken] = useState(false);
+  const [tgSaving, setTgSaving] = useState(false);
+  const [tgTesting, setTgTesting] = useState(false);
+  const [tgEnvActive, setTgEnvActive] = useState(false);
   const previewAvatars = useMemo(() => pickRandomAgentAvatars(3), []);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -116,13 +140,30 @@ export function AdminLiveChatView({
     }
   }, []);
 
-  // Load branding settings once
+  // Load branding settings & Live Chat Telegram alert config once
   useEffect(() => {
     let active = true;
     fetchLiveChatSettings().then((cfg) => {
       if (!active) return;
       setSettings(cfg);
       setDraftSettings(cfg);
+    });
+    fetchFormTelegramConfig('livechat_alerts').then((cfg) => {
+      if (!active) return;
+      setTgEnabled(cfg.enabled);
+      setTgToken(cfg.botToken);
+      setTgChatId(cfg.chatId);
+      if (cfg.botToken || cfg.chatId || cfg.enabled) {
+        saveTelegramConfigToServer({
+          formId: 'livechat_alerts',
+          enabled: cfg.enabled,
+          botToken: cfg.botToken,
+          chatId: cfg.chatId,
+        }).catch(() => {});
+      }
+    });
+    checkLiveChatTelegramStatus().then((st) => {
+      if (active) setTgEnvActive(st.source === 'env');
     });
     return () => {
       active = false;
@@ -296,6 +337,64 @@ export function AdminLiveChatView({
       onNotify(`চ্যাট স্ট্যাটাস "${STATUS_LABELS[status]}" করা হয়েছে।`, 'success');
     } catch {
       onNotify('স্ট্যাটাস আপডেট করা যায়নি।', 'error');
+    }
+  };
+
+  const handleDeleteMessageConfirmed = async () => {
+    if (!activeSession || !confirmDeleteMsg || deletingMsg) return;
+    setDeletingMsg(true);
+    try {
+      const remaining = messages.filter((m) => m.id !== confirmDeleteMsg.id);
+      await deleteLiveChatMessage(activeSession.id, confirmDeleteMsg.id, remaining);
+      onNotify('মেসেজটি সফলভাবে ডিলিট করা হয়েছে।', 'success');
+    } catch {
+      onNotify('মেসেজটি ডিলিট করা যায়নি।', 'error');
+    } finally {
+      setDeletingMsg(false);
+      setConfirmDeleteMsg(null);
+    }
+  };
+
+  const handleSaveTelegramAlerts = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (tgSaving) return;
+    setTgSaving(true);
+    try {
+      const payload = {
+        enabled: tgEnabled,
+        botToken: tgToken.trim(),
+        chatId: tgChatId.trim(),
+      };
+      await saveFormTelegramConfig('livechat_alerts', payload);
+      const okServer = await saveTelegramConfigToServer({
+        formId: 'livechat_alerts',
+        ...payload,
+      });
+      if (okServer || !payload.enabled) {
+        onNotify('লাইভ চ্যাট Telegram নোটিফিকেশন সেভ হয়েছে।', 'success');
+      } else {
+        onNotify('Telegram তথ্য যাচাই করুন (সঠিক Bot Token ও Chat ID দিন)।', 'error');
+      }
+    } catch {
+      onNotify('Telegram সেটিংস সেভ করা যায়নি।', 'error');
+    } finally {
+      setTgSaving(false);
+    }
+  };
+
+  const handleTestTelegramAlerts = async () => {
+    if (tgTesting) return;
+    setTgTesting(true);
+    try {
+      const res = await testTelegramNotification({
+        botToken: tgToken.trim(),
+        chatId: tgChatId.trim(),
+        formTitle: 'লাইভ চ্যাট নোটিফিকেশন',
+      });
+      if (res.ok) onNotify('টেস্ট নোটিফিকেশন Telegram-এ পাঠানো হয়েছে!', 'success');
+      else onNotify(res.error || 'টেস্ট মেসেজ পাঠানো যায়নি।', 'error');
+    } finally {
+      setTgTesting(false);
     }
   };
 
@@ -670,6 +769,90 @@ export function AdminLiveChatView({
               ডিজাইন সংরক্ষণ করুন
             </button>
           </form>
+
+          {/* Live Chat Telegram Notification Card */}
+          <form
+            onSubmit={handleSaveTelegramAlerts}
+            className="pt-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  Telegram নোটিফিকেশন
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTgEnabled((v) => !v)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors shrink-0 ${
+                  tgEnabled
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {tgEnabled ? 'চালু' : 'বন্ধ'}
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              {tgEnvActive
+                ? 'সার্ভার সিক্রেট থেকে Telegram নোটিফিকেশন সক্রিয় আছে।'
+                : 'কাস্টমার নতুন মেসেজ পাঠালে সাথে সাথে আপনার Telegram-এ নোটিফিকেশন যাবে।'}
+            </p>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                Telegram Bot Token
+              </label>
+              <div className="relative">
+                <input
+                  type={tgShowToken ? 'text' : 'password'}
+                  value={tgToken}
+                  onChange={(e) => setTgToken(e.target.value)}
+                  placeholder="123456:ABC-DEF..."
+                  className="w-full pl-2.5 pr-8 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setTgShowToken((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  aria-label="টোকেন দেখান"
+                >
+                  {tgShowToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                Telegram Chat ID
+              </label>
+              <input
+                type="text"
+                value={tgChatId}
+                onChange={(e) => setTgChatId(e.target.value)}
+                placeholder="উদাঃ 123456789"
+                className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={tgTesting || !tgToken.trim() || !tgChatId.trim()}
+                onClick={handleTestTelegramAlerts}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                {tgTesting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                টেস্ট
+              </button>
+              <button
+                type="submit"
+                disabled={tgSaving}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 text-white text-[11px] font-semibold disabled:opacity-60"
+              >
+                {tgSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                সেভ করুন
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
@@ -1025,9 +1208,20 @@ export function AdminLiveChatView({
                               )}
                               <span className="whitespace-pre-wrap break-words">{msg.text}</span>
                             </div>
-                            <p className="text-[10px] text-slate-400 text-right tabular-nums">
-                              {formatChatTimeShort(msg.createdAt)}
-                            </p>
+                            <div className="flex items-center justify-end gap-2">
+                              <span className="text-[10px] text-slate-400 tabular-nums">
+                                {formatChatTimeShort(msg.createdAt)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteMsg(msg)}
+                                className="text-slate-400 hover:text-rose-600 transition-colors"
+                                title="মেসেজ ডিলিট করুন"
+                                aria-label="মেসেজ ডিলিট করুন"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );
@@ -1125,6 +1319,15 @@ export function AdminLiveChatView({
                               ) : (
                                 <Copy className="w-3.5 h-3.5" />
                               )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteMsg(msg)}
+                              className="hover:text-rose-600 transition-colors"
+                              title="ভুল মেসেজ ডিলিট করুন"
+                              aria-label="মেসেজ ডিলিট করুন"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                             <span className="text-[10px] tabular-nums">
                               {formatChatTimeShort(msg.createdAt)}
@@ -1403,6 +1606,42 @@ export function AdminLiveChatView({
               </button>
             </div>
             <div className="flex-1 overflow-hidden">{renderRightPanelContent()}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Single Message Delete Confirmation Modal */}
+      {confirmDeleteMsg && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              মেসেজটি ডিলিট করবেন?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              ডিলিট করলে এই মেসেজটি অ্যাডমিন প্যানেল এবং কাস্টমারের চ্যাট—দুই জায়গা থেকেই স্থায়ীভাবে মুছে যাবে।
+            </p>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 line-clamp-3 break-words">
+              {confirmDeleteMsg.text || 'ছবি / ফর্ম মেসেজ'}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={() => setConfirmDeleteMsg(null)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={handleDeleteMessageConfirmed}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {deletingMsg && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                ডিলিট করুন
+              </button>
+            </div>
           </div>
         </div>
       )}

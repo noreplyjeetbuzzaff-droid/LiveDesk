@@ -477,6 +477,27 @@ export async function setLiveChatTyping(
   }
 }
 
+export async function deleteLiveChatMessage(
+  sessionId: string,
+  messageId: string,
+  remainingMessages?: LiveChatMessage[],
+): Promise<void> {
+  const path = `liveChats/${sessionId}/messages/${messageId}`;
+  try {
+    await deleteDoc(doc(db, 'liveChats', sessionId, 'messages', messageId));
+    if (remainingMessages) {
+      const latest = remainingMessages[remainingMessages.length - 1];
+      await updateDoc(doc(db, 'liveChats', sessionId), {
+        lastMessage: latest ? (latest.text || 'স্ক্রিনশট পাঠানো হয়েছে').slice(0, 500) : 'মেসেজ ডিলিট করা হয়েছে',
+        lastSender: latest ? latest.sender : 'system',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function deleteLiveChatSession(sessionId: string): Promise<void> {
   const path = `liveChats/${sessionId}`;
   try {

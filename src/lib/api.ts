@@ -588,4 +588,50 @@ export async function triggerTelegramOrderAlert(params: {
   }
 }
 
+export async function checkLiveChatTelegramStatus(): Promise<{
+  configured: boolean;
+  source: 'env' | 'saved' | 'none';
+}> {
+  try {
+    const res = await fetch('/api/livechat/telegram/status');
+    const data = await tryParseJson(res);
+    if (res.ok && data?.ok) {
+      return {
+        configured: Boolean(data.configured),
+        source: data.source === 'env' || data.source === 'saved' ? data.source : 'none',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { configured: false, source: 'none' };
+}
+
+export async function triggerLiveChatTelegramAlert(params: {
+  sessionId: string;
+  visitorName: string;
+  visitorContact?: string;
+  topic?: string;
+  text: string;
+  messageType?: string;
+  isNewChat?: boolean;
+}): Promise<{ ok: boolean; sent?: boolean; skipped?: boolean }> {
+  try {
+    const res = await fetch('/api/livechat/telegram/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify(params),
+    });
+    const data = await tryParseJson(res);
+    if (res.ok && data) {
+      return { ok: Boolean(data.ok), sent: Boolean(data.sent), skipped: Boolean(data.skipped) };
+    }
+    return { ok: false };
+  } catch {
+    // Non-blocking so visitor chat always sends smoothly
+    return { ok: false };
+  }
+}
+
 
