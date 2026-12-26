@@ -231,6 +231,15 @@ export interface LiveChatMessage {
   createdAt?: any;
 }
 
+export interface AutoFormRule {
+  id: string;
+  keywords: string;
+  formSlug: string;
+  formTitle: string;
+  prompt?: string;
+  enabled: boolean;
+}
+
 export interface LiveChatSettings {
   id: string;
   brandTitle: string;
@@ -242,5 +251,10 @@ export interface LiveChatSettings {
   extraAgentsCount: number;
   primaryColor: string;
   isOnline: boolean;
+  autoFormEnabled?: boolean;
+  welcomeAutoFormSlug?: string;
+  welcomeAutoFormTitle?: string;
+  welcomeAutoFormPrompt?: string;
+  autoFormRules?: AutoFormRule[];
   updatedAt?: any;
 }

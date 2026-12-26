@@ -13,6 +13,7 @@ import {
   Loader2,
   MessageCircle,
   Palette,
+  Plus,
   RotateCcw,
   Search,
   Send,
@@ -21,6 +22,7 @@ import {
   Upload,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
 import {
@@ -51,6 +53,7 @@ import {
 } from '../lib/liveChatService';
 import { compressImageToDataUrl } from '../lib/validation';
 import type {
+  AutoFormRule,
   DynamicForm,
   LiveChatMessage,
   LiveChatSession,
@@ -110,12 +113,17 @@ export function AdminLiveChatView({
   const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<LiveChatMessage | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
 
-  const [rightPanelTab, setRightPanelTab] = useState<'info' | 'design'>('design');
+  const [rightPanelTab, setRightPanelTab] = useState<'autoform' | 'design' | 'info'>('design');
   const [showMobileRightPanel, setShowMobileRightPanel] = useState(false);
 
   const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [draftSettings, setDraftSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [savingAutoForm, setSavingAutoForm] = useState(false);
+
+  const [newRuleKeywords, setNewRuleKeywords] = useState('');
+  const [newRuleFormSlug, setNewRuleFormSlug] = useState('');
+  const [newRulePrompt, setNewRulePrompt] = useState('');
 
   // Live Chat Telegram Alerts config (persisted in admin-only /formSecrets/livechat_alerts)
   const [tgEnabled, setTgEnabled] = useState(false);
@@ -126,6 +134,10 @@ export function AdminLiveChatView({
   const [tgTesting, setTgTesting] = useState(false);
   const [tgEnvActive, setTgEnvActive] = useState(false);
   const previewAvatars = useMemo(() => pickRandomAgentAvatars(3), []);
+  const activePublicForms = useMemo(
+    () => forms.filter((f) => f.isActive && f.isPublic),
+    [forms],
+  );
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -416,22 +428,29 @@ export function AdminLiveChatView({
     }
   };
 
+  const buildFullSettingsPayload = (src: LiveChatSettings) => ({
+    brandTitle: src.brandTitle,
+    agentLabel: src.agentLabel,
+    welcomeHeading: src.welcomeHeading,
+    welcomeSubtitle: src.welcomeSubtitle || '',
+    welcomeBody: src.welcomeBody || '',
+    replyHint: src.replyHint || '',
+    extraAgentsCount: src.extraAgentsCount,
+    primaryColor: src.primaryColor || '#6366F1',
+    isOnline: src.isOnline,
+    autoFormEnabled: Boolean(src.autoFormEnabled),
+    welcomeAutoFormSlug: src.welcomeAutoFormSlug || '',
+    welcomeAutoFormTitle: src.welcomeAutoFormTitle || '',
+    welcomeAutoFormPrompt: src.welcomeAutoFormPrompt || '',
+    autoFormRules: src.autoFormRules || [],
+  });
+
   const handleSaveWidgetSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingSettings) return;
     setSavingSettings(true);
     try {
-      await saveLiveChatSettings({
-        brandTitle: draftSettings.brandTitle,
-        agentLabel: draftSettings.agentLabel,
-        welcomeHeading: draftSettings.welcomeHeading,
-        welcomeSubtitle: draftSettings.welcomeSubtitle || '',
-        welcomeBody: draftSettings.welcomeBody || '',
-        replyHint: draftSettings.replyHint || '',
-        extraAgentsCount: draftSettings.extraAgentsCount,
-        primaryColor: draftSettings.primaryColor || '#6366F1',
-        isOnline: draftSettings.isOnline,
-      });
+      await saveLiveChatSettings(buildFullSettingsPayload(draftSettings));
       setSettings({ ...draftSettings });
       onNotify('লাইভ চ্যাট উইজেট ডিজাইন সংরক্ষণ হয়েছে।', 'success');
     } catch {
@@ -441,38 +460,321 @@ export function AdminLiveChatView({
     }
   };
 
+  const handleSaveAutoFormSettings = async () => {
+    if (savingAutoForm) return;
+    setSavingAutoForm(true);
+    try {
+      const payload = buildFullSettingsPayload(draftSettings);
+      await saveLiveChatSettings(payload);
+      setSettings({ ...draftSettings });
+      onNotify('অটো ফর্ম সেন্ডার সেটিংস সংরক্ষণ হয়েছে।', 'success');
+    } catch {
+      onNotify('অটো ফর্ম সেটিংস সেভ করা যায়নি।', 'error');
+    } finally {
+      setSavingAutoForm(false);
+    }
+  };
+
+  const handleAddAutoFormRule = () => {
+    const kw = newRuleKeywords.trim();
+    if (!kw) {
+      onNotify('অন্তত একটি কীওয়ার্ড লিখুন (যেমন: ডিপোজিট, deposit)।', 'error');
+      return;
+    }
+    const targetForm = activePublicForms.find((f) => f.slug === newRuleFormSlug);
+    if (!targetForm) {
+      onNotify('একটি সক্রিয় পাবলিক ফর্ম নির্বাচন করুন।', 'error');
+      return;
+    }
+    const existing = draftSettings.autoFormRules || [];
+    if (existing.length >= 20) {
+      onNotify('সর্বোচ্চ ২০টি অটো ফর্ম রুল যোগ করা যাবে।', 'error');
+      return;
+    }
+    const newRule: AutoFormRule = {
+      id: `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      keywords: kw,
+      formSlug: targetForm.slug,
+      formTitle: targetForm.title || targetForm.name || targetForm.slug,
+      prompt: newRulePrompt.trim(),
+      enabled: true,
+    };
+    setDraftSettings((prev) => ({
+      ...prev,
+      autoFormEnabled: true,
+      autoFormRules: [...(prev.autoFormRules || []), newRule],
+    }));
+    setNewRuleKeywords('');
+    setNewRuleFormSlug('');
+    setNewRulePrompt('');
+    onNotify('নতুন রুল যুক্ত হয়েছে — কার্যকর করতে "অটো ফর্ম সেটিংস সেভ করুন"।', 'info');
+  };
+
+  const handleToggleAutoFormRule = (id: string) => {
+    setDraftSettings((prev) => ({
+      ...prev,
+      autoFormRules: (prev.autoFormRules || []).map((r) =>
+        r.id === id ? { ...r, enabled: !r.enabled } : r,
+      ),
+    }));
+  };
+
+  const handleDeleteAutoFormRule = (id: string) => {
+    setDraftSettings((prev) => ({
+      ...prev,
+      autoFormRules: (prev.autoFormRules || []).filter((r) => r.id !== id),
+    }));
+  };
+
   const accent = settings.primaryColor || '#6366F1';
+  const telegramActive = tgEnvActive || (tgEnabled && Boolean(tgToken.trim()) && Boolean(tgChatId.trim()));
 
   const renderRightPanelContent = () => (
     <div className="flex flex-col h-full bg-white dark:bg-[#0C1526]">
-      <div className="flex items-center border-b border-slate-200 dark:border-slate-800 px-3 pt-2.5 gap-1 shrink-0">
+      <div className="flex items-center border-b border-slate-200 dark:border-slate-800 px-2 pt-2.5 gap-0.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => setRightPanelTab('autoform')}
+          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            rightPanelTab === 'autoform'
+              ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
+          }`}
+        >
+          <Zap className="w-3.5 h-3.5" />
+          অটো ফর্ম
+        </button>
         <button
           type="button"
           onClick={() => setRightPanelTab('design')}
-          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
             rightPanelTab === 'design'
               ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
               : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
           }`}
         >
           <Palette className="w-3.5 h-3.5" />
-          উইজেট ডিজাইন
+          ডিজাইন
         </button>
         <button
           type="button"
           onClick={() => setRightPanelTab('info')}
-          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
             rightPanelTab === 'info'
               ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
               : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
           }`}
         >
           <Info className="w-3.5 h-3.5" />
-          ভিজিটর তথ্য
+          তথ্য
         </button>
       </div>
 
-      {rightPanelTab === 'info' ? (
+      {rightPanelTab === 'autoform' && (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-white">
+                অটো ফর্ম সেন্ডার
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                নতুন চ্যাট বা কীওয়ার্ড মিললে অটোমেটিক ফর্ম চ্যাটে ওপেন হবে।
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setDraftSettings((p) => ({ ...p, autoFormEnabled: !p.autoFormEnabled }))
+              }
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors shrink-0 ${
+                draftSettings.autoFormEnabled
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {draftSettings.autoFormEnabled ? 'চালু' : 'বন্ধ'}
+            </button>
+          </div>
+
+          {/* Welcome Auto-Form */}
+          <div className="space-y-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+              ১. নতুন চ্যাটে ওয়েলকাম অটো ফর্ম
+            </p>
+            <select
+              value={draftSettings.welcomeAutoFormSlug || ''}
+              onChange={(e) => {
+                const slug = e.target.value;
+                const picked = activePublicForms.find((f) => f.slug === slug);
+                setDraftSettings((p) => ({
+                  ...p,
+                  welcomeAutoFormSlug: slug,
+                  welcomeAutoFormTitle: picked ? picked.title || picked.name || picked.slug : '',
+                }));
+              }}
+              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+            >
+              <option value="">কোনো ওয়েলকাম ফর্ম নেই</option>
+              {activePublicForms.map((f) => (
+                <option key={f.id} value={f.slug}>
+                  {f.title || f.name || f.slug}
+                </option>
+              ))}
+            </select>
+            {draftSettings.welcomeAutoFormSlug && (
+              <input
+                type="text"
+                maxLength={220}
+                value={draftSettings.welcomeAutoFormPrompt || ''}
+                onChange={(e) =>
+                  setDraftSettings((p) => ({ ...p, welcomeAutoFormPrompt: e.target.value }))
+                }
+                placeholder="ঐচ্ছিক নির্দেশনা (যেমন: দ্রুত সমাধানের জন্য ফর্মটি পূরণ করুন)"
+                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            )}
+          </div>
+
+          {/* Keyword Auto-Form Rules */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                ২. কীওয়ার্ড ভিত্তিক অটো ফর্ম ({(draftSettings.autoFormRules || []).length}/20)
+              </p>
+            </div>
+
+            {(draftSettings.autoFormRules || []).length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2.5">
+                এখনো কোনো রুল যোগ করা হয়নি। নিচে কীওয়ার্ড ও ফর্ম সিলেক্ট করে যোগ করুন।
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {(draftSettings.autoFormRules || []).map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/70 p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
+                          {rule.formTitle || rule.formSlug}
+                        </p>
+                        <p className="text-[10px] text-slate-600 dark:text-slate-400 break-words">
+                          কীওয়ার্ড: {rule.keywords}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleAutoFormRule(rule.id)}
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                            rule.enabled
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {rule.enabled ? 'চালু' : 'বন্ধ'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAutoFormRule(rule.id)}
+                          className="p-1 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          title="রুল মুছুন"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                    {rule.prompt && (
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                        {rule.prompt}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Add New Rule Form */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 space-y-2 bg-white dark:bg-slate-900">
+              <p className="text-[10px] font-bold text-slate-700 dark:text-slate-300">
+                নতুন অটো রুল যোগ করুন
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {['ডিপোজিট', 'উইথড্র', 'পাসওয়ার্ড', 'ভেরিফাই'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() =>
+                      setNewRuleKeywords((prev) =>
+                        prev.trim() ? `${prev.trim()}, ${preset}` : preset,
+                      )
+                    }
+                    className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[10px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                maxLength={200}
+                value={newRuleKeywords}
+                onChange={(e) => setNewRuleKeywords(e.target.value)}
+                placeholder="কীওয়ার্ড (কমা দিয়ে লিখুন: deposit, ডিপোজিট)"
+                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              />
+              <select
+                value={newRuleFormSlug}
+                onChange={(e) => setNewRuleFormSlug(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              >
+                <option value="">পাবলিক ফর্ম নির্বাচন করুন...</option>
+                {activePublicForms.map((f) => (
+                  <option key={f.id} value={f.slug}>
+                    {f.title || f.name || f.slug}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                maxLength={220}
+                value={newRulePrompt}
+                onChange={(e) => setNewRulePrompt(e.target.value)}
+                placeholder="ফর্মের সাথে বার্তা (ঐচ্ছিক)"
+                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={handleAddAutoFormRule}
+                className="w-full inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 text-[#4F46E5] dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[11px] font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                রুল যোগ করুন
+              </button>
+            </div>
+          </div>
+
+          {activePublicForms.length === 0 && (
+            <p className="text-[10px] text-amber-700 dark:text-amber-400 leading-snug">
+              কোনো সক্রিয় পাবলিক ফর্ম পাওয়া যায়নি। ফর্ম বিল্ডার থেকে একটি ফর্ম Public ও Active করুন।
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={savingAutoForm}
+            onClick={handleSaveAutoFormSettings}
+            className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-white text-xs font-semibold transition-opacity disabled:opacity-60"
+            style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
+          >
+            {savingAutoForm ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+            অটো ফর্ম সেটিংস সেভ করুন
+          </button>
+        </div>
+      )}
+
+      {rightPanelTab === 'info' && (
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {!activeSession ? (
             <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
@@ -565,7 +867,8 @@ export function AdminLiveChatView({
             </>
           )}
         </div>
-      ) : (
+      )}
+      {rightPanelTab === 'design' && (
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
           {/* Exact LiveDesk Welcome Hero Mini Preview */}
           <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
@@ -866,12 +1169,27 @@ export function AdminLiveChatView({
           <h1 className="text-lg font-bold text-slate-900 dark:text-white">
             লাইভ চ্যাট সিস্টেম
           </h1>
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+          <div className="flex items-center flex-wrap gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
             <span>মোট চ্যাট: {sessions.length}</span>
             <span aria-hidden="true">·</span>
             <span>খোলা: {openCount}</span>
             <span aria-hidden="true">·</span>
             <span>অপঠিত: {unreadTotal}</span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => {
+                setRightPanelTab('design');
+                setShowMobileRightPanel(true);
+              }}
+              className={`font-semibold hover:underline ${
+                telegramActive
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {telegramActive ? 'Telegram চালু' : 'Telegram বন্ধ'}
+            </button>
           </div>
         </div>
 
@@ -892,6 +1210,17 @@ export function AdminLiveChatView({
           >
             <ExternalLink className="w-3.5 h-3.5" />
             লাইভ চ্যাট খুলুন
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRightPanelTab('autoform');
+              setShowMobileRightPanel(true);
+            }}
+            className="xl:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            অটো ফর্ম
           </button>
           <button
             type="button"
@@ -1595,7 +1924,11 @@ export function AdminLiveChatView({
           <div className="relative w-80 max-w-[92vw] h-full bg-white dark:bg-[#0C1526] shadow-2xl flex flex-col z-10">
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
               <span className="text-sm font-bold text-slate-900 dark:text-white">
-                {rightPanelTab === 'design' ? 'উইজেট ডিজাইন' : 'ভিজিটর তথ্য'}
+                {rightPanelTab === 'autoform'
+                  ? 'অটো ফর্ম সেন্ডার'
+                  : rightPanelTab === 'design'
+                  ? 'উইজেট ডিজাইন'
+                  : 'ভিজিটর তথ্য'}
               </span>
               <button
                 type="button"

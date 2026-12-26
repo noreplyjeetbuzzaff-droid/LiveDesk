@@ -17,6 +17,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type {
+  AutoFormRule,
   LiveChatMessage,
   LiveChatMessageType,
   LiveChatSender,
@@ -40,6 +41,11 @@ export const DEFAULT_LIVE_CHAT_SETTINGS: LiveChatSettings = {
   extraAgentsCount: 29,
   primaryColor: '#6366F1',
   isOnline: true,
+  autoFormEnabled: false,
+  welcomeAutoFormSlug: '',
+  welcomeAutoFormTitle: '',
+  welcomeAutoFormPrompt: '',
+  autoFormRules: [],
 };
 
 export const ADMIN_QUICK_REPLIES: Array<{
@@ -173,8 +179,45 @@ export async function fetchLiveChatSettings(): Promise<LiveChatSettings> {
   }
 }
 
+export function matchAutoFormRule(
+  settings: LiveChatSettings,
+  rawText: string,
+): AutoFormRule | null {
+  if (!settings.autoFormEnabled) return null;
+  const text = String(rawText || '').trim().toLowerCase();
+  if (!text) return null;
+  const rules = Array.isArray(settings.autoFormRules) ? settings.autoFormRules : [];
+  for (const rule of rules) {
+    if (!rule || !rule.enabled || !rule.formSlug) continue;
+    const kwList = String(rule.keywords || '')
+      .split(/[,|\n]/)
+      .map((k) => k.trim().toLowerCase())
+      .filter((k) => k.length >= 2);
+    if (kwList.some((kw) => text.includes(kw))) {
+      return rule;
+    }
+  }
+  return null;
+}
+
 export async function saveLiveChatSettings(settings: Omit<LiveChatSettings, 'id' | 'updatedAt'>): Promise<void> {
   const path = `liveChatSettings/${LIVE_CHAT_CONFIG_ID}`;
+  const cleanRules: AutoFormRule[] = Array.isArray(settings.autoFormRules)
+    ? settings.autoFormRules
+        .filter((r) => r && r.formSlug && /^[a-zA-Z0-9_\-]{2,64}$/.test(r.formSlug))
+        .slice(0, 20)
+        .map((r, idx) => ({
+          id: sanitizeId(r.id || `rule_${idx + 1}`, `rule_${idx + 1}`),
+          keywords: String(r.keywords || '').trim().slice(0, 240),
+          formSlug: r.formSlug.trim().slice(0, 64),
+          formTitle: String(r.formTitle || 'অনলাইন ফর্ম').trim().slice(0, 180),
+          prompt: String(r.prompt || '').trim().slice(0, 260),
+          enabled: Boolean(r.enabled),
+        }))
+    : [];
+  const welcomeSlug = String(settings.welcomeAutoFormSlug || '').trim();
+  const safeWelcomeSlug = /^[a-zA-Z0-9_\-]{2,64}$/.test(welcomeSlug) ? welcomeSlug : '';
+
   try {
     await setDoc(doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID), {
       id: LIVE_CHAT_CONFIG_ID,
@@ -187,6 +230,11 @@ export async function saveLiveChatSettings(settings: Omit<LiveChatSettings, 'id'
       extraAgentsCount: Math.max(0, Math.min(999, Math.round(Number(settings.extraAgentsCount) || 0))),
       primaryColor: (settings.primaryColor || '#6366F1').trim().slice(0, 20),
       isOnline: Boolean(settings.isOnline),
+      autoFormEnabled: Boolean(settings.autoFormEnabled),
+      welcomeAutoFormSlug: safeWelcomeSlug,
+      welcomeAutoFormTitle: safeWelcomeSlug ? String(settings.welcomeAutoFormTitle || '').trim().slice(0, 180) : '',
+      welcomeAutoFormPrompt: String(settings.welcomeAutoFormPrompt || '').trim().slice(0, 300),
+      autoFormRules: cleanRules,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

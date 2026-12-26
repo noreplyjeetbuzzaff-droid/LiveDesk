@@ -252,7 +252,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'brandTitle', 'agentLabel', 'welcomeHeading', 'welcomeSubtitle',
-          'welcomeBody', 'replyHint', 'extraAgentsCount', 'primaryColor', 'isOnline', 'updatedAt'
+          'welcomeBody', 'replyHint', 'extraAgentsCount', 'primaryColor', 'isOnline',
+          'autoFormEnabled', 'welcomeAutoFormSlug', 'welcomeAutoFormTitle',
+          'welcomeAutoFormPrompt', 'autoFormRules', 'updatedAt'
         ]) &&
         data.id == configId &&
         isValidId(data.id) &&
@@ -265,6 +267,12 @@ service cloud.firestore {
         data.extraAgentsCount is number && data.extraAgentsCount >= 0 && data.extraAgentsCount <= 999 &&
         data.primaryColor is string && data.primaryColor.size() >= 4 && data.primaryColor.size() <= 20 &&
         data.isOnline is bool &&
+        isValidOptBool(data, 'autoFormEnabled') &&
+        isValidOptString(data, 'welcomeAutoFormSlug', 64) &&
+        isValidOptString(data, 'welcomeAutoFormTitle', 180) &&
+        isValidOptString(data, 'welcomeAutoFormPrompt', 300) &&
+        (!('autoFormRules' in data) || (data.autoFormRules is list && data.autoFormRules.size() <= 20 &&
+          (data.autoFormRules.size() == 0 || data.autoFormRules[0] is map))) &&
         data.updatedAt is timestamp;
     }
 
@@ -425,7 +433,13 @@ service cloud.firestore {
           isValidLiveChatMessage(incoming(), sessionId, messageId) &&
           incoming().createdAt == request.time &&
           existsAfter(/databases/$(database)/documents/liveChats/$(sessionId)) && (
-            isAdmin() || (incoming().sender in ['visitor', 'system'] && incoming().messageType != 'form_link')
+            isAdmin() ||
+            (incoming().sender in ['visitor', 'system'] && incoming().messageType != 'form_link') ||
+            (incoming().sender == 'system' && incoming().messageType == 'form_link' &&
+              'formSlug' in incoming() &&
+              exists(/databases/$(database)/documents/formSlugs/$(incoming().formSlug)) &&
+              get(/databases/$(database)/documents/formSlugs/$(incoming().formSlug)).data.isActive == true &&
+              get(/databases/$(database)/documents/formSlugs/$(incoming().formSlug)).data.isPublic == true)
           );
         allow update: if false;
         allow delete: if isAdmin() && isValidSessionId(sessionId) && isValidId(messageId);

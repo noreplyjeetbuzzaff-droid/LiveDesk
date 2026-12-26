@@ -26,6 +26,7 @@ import {
   formatChatTimeShort,
   getSavedVisitorSessionId,
   markChatReadByVisitor,
+  matchAutoFormRule,
   saveVisitorSessionId,
   sendLiveChatMessage,
   setLiveChatTyping,
@@ -229,6 +230,7 @@ export function LiveChatWidgetView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef(false);
+  const autoSentAtRef = useRef<Record<string, number>>({});
 
   // Load branding config
   useEffect(() => {
@@ -333,6 +335,42 @@ export function LiveChatWidgetView({
     }, delayMs);
   };
 
+  const maybeAutoSendForm = (
+    sid: string,
+    formSlug: string,
+    fTitle: string,
+    prompt?: string,
+    delayMs = 850,
+  ) => {
+    const cleanSlug = (formSlug || '').trim();
+    if (!cleanSlug) return;
+    const now = Date.now();
+    const lastSent = autoSentAtRef.current[cleanSlug] || 0;
+    if (now - lastSent < 5 * 60 * 1000) return;
+    autoSentAtRef.current[cleanSlug] = now;
+    const promptText =
+      (prompt || '').trim() ||
+      `দ্রুত সমাধানের জন্য অনুগ্রহ করে নিচের "${fTitle || 'অনলাইন ফর্ম'}" ফর্মটি পূরণ করে সাবমিট করুন।`;
+
+    window.setTimeout(async () => {
+      try {
+        await sendLiveChatMessage({
+          sessionId: sid,
+          sender: 'system',
+          senderName: settings.agentLabel || `${brand} Live Agent`,
+          text: promptText,
+          messageType: 'form_link',
+          formSlug: cleanSlug,
+          formTitle: (fTitle || 'অনলাইন ফর্ম').trim(),
+          updateSessionUnread: false,
+        });
+      } catch {
+        // reset cooldown if Firestore rejected the auto-form send
+        delete autoSentAtRef.current[cleanSlug];
+      }
+    }, delayMs);
+  };
+
   const handleStartConversation = async (e: React.FormEvent) => {
     e.preventDefault();
     const msg = prechatMessage.trim();
@@ -365,7 +403,31 @@ export function LiveChatWidgetView({
         messageType: 'text',
         isNewChat: true,
       }).catch(() => {});
+
+      const latestSettings = await fetchLiveChatSettings().catch(() => settings);
+      setSettings(latestSettings);
       await pushMenuSystemMessage(newSid, 'root', 450);
+
+      if (latestSettings.autoFormEnabled) {
+        const matchedRule = matchAutoFormRule(latestSettings, msg);
+        if (matchedRule) {
+          maybeAutoSendForm(
+            newSid,
+            matchedRule.formSlug,
+            matchedRule.formTitle,
+            matchedRule.prompt,
+            950,
+          );
+        } else if (latestSettings.welcomeAutoFormSlug) {
+          maybeAutoSendForm(
+            newSid,
+            latestSettings.welcomeAutoFormSlug,
+            latestSettings.welcomeAutoFormTitle || 'অনলাইন ফর্ম',
+            latestSettings.welcomeAutoFormPrompt,
+            950,
+          );
+        }
+      }
     } catch {
       setPrechatError('চ্যাট শুরু করা যায়নি। দয়া করে আবার চেষ্টা করুন।');
     } finally {
@@ -396,6 +458,16 @@ export function LiveChatWidgetView({
         messageType: 'btn',
       }).catch(() => {});
       await pushMenuSystemMessage(sessionId, btn.next, 480);
+      const matchedRule = matchAutoFormRule(settings, btn.label);
+      if (matchedRule) {
+        maybeAutoSendForm(
+          sessionId,
+          matchedRule.formSlug,
+          matchedRule.formTitle,
+          matchedRule.prompt,
+          950,
+        );
+      }
     } catch {
       setErrorMsg('বার্তা পাঠানো যায়নি।');
     } finally {
@@ -447,6 +519,18 @@ export function LiveChatWidgetView({
         text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
         messageType: img ? 'image' : 'text',
       }).catch(() => {});
+      if (text) {
+        const matchedRule = matchAutoFormRule(settings, text);
+        if (matchedRule) {
+          maybeAutoSendForm(
+            sessionId,
+            matchedRule.formSlug,
+            matchedRule.formTitle,
+            matchedRule.prompt,
+            600,
+          );
+        }
+      }
       setComposerText('');
       setPendingImageDataUrl(null);
       lastTypingSentRef.current = false;
@@ -486,6 +570,7 @@ export function LiveChatWidgetView({
     setPendingImageDataUrl(null);
     setComposerText('');
     setErrorMsg(null);
+    autoSentAtRef.current = {};
     setScreen('welcome');
   };
 

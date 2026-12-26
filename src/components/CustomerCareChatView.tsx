@@ -17,6 +17,7 @@ import {
 import {
   callAppsScript,
   requestServerUid,
+  triggerLiveChatTelegramAlert,
   triggerTelegramOrderAlert,
 } from '../lib/api';
 import { savePublicSubmission } from '../lib/firestoreService';
@@ -267,6 +268,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
+  const chatSessionIdRef = useRef<string>(`formchat_${Date.now()}_${generateSafeSlug(8)}`);
 
   const nextId = () => `m_${idCounterRef.current++}`;
 
@@ -327,6 +329,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     setTyping(false);
     setSubmittedUid(null);
     setSubmitError(null);
+    chatSessionIdRef.current = `formchat_${Date.now()}_${generateSafeSlug(8)}`;
   };
 
   const handleBack = () => {
@@ -350,6 +353,15 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
         text: msg,
       },
     ]);
+    triggerLiveChatTelegramAlert({
+      sessionId: chatSessionIdRef.current,
+      visitorName: prechatContact.trim() || 'কাস্টমার',
+      visitorContact: prechatContact.trim(),
+      topic: form.title || 'অনলাইন কাস্টমার সার্ভিস',
+      text: msg,
+      messageType: 'text',
+      isNewChat: true,
+    }).catch(() => {});
     queueAgentReply('root', 400);
   };
 
@@ -369,6 +381,14 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
         isBtn: true,
       },
     ]);
+    triggerLiveChatTelegramAlert({
+      sessionId: chatSessionIdRef.current,
+      visitorName: prechatContact.trim() || 'কাস্টমার',
+      visitorContact: prechatContact.trim(),
+      topic: btn.label,
+      text: btn.label,
+      messageType: 'btn',
+    }).catch(() => {});
     if (btn.nextNode) {
       queueAgentReply(btn.nextNode, 480);
     }
@@ -409,6 +429,14 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
         ...(pendingImage ? { image: pendingImage } : {}),
       },
     ]);
+    triggerLiveChatTelegramAlert({
+      sessionId: chatSessionIdRef.current,
+      visitorName: prechatContact.trim() || 'কাস্টমার',
+      visitorContact: prechatContact.trim(),
+      topic: selectedTopic,
+      text: txt || 'স্ক্রিনশট পাঠানো হয়েছে',
+      messageType: pendingImage ? 'image' : 'text',
+    }).catch(() => {});
     setComposerText('');
     setPendingImage(null);
     setShowEmoji(false);

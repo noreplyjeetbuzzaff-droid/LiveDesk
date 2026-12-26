@@ -178,6 +178,11 @@
         "extraAgentsCount": { "type": "number" },
         "primaryColor": { "type": "string", "maxLength": 20 },
         "isOnline": { "type": "boolean" },
+        "autoFormEnabled": { "type": "boolean" },
+        "welcomeAutoFormSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "welcomeAutoFormTitle": { "type": "string", "maxLength": 180 },
+        "welcomeAutoFormPrompt": { "type": "string", "maxLength": 300 },
+        "autoFormRules": { "type": "array", "description": "Bounded list (max 20) of keyword/topic to form auto-send rules." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "brandTitle", "agentLabel", "welcomeHeading", "extraAgentsCount", "primaryColor", "isOnline", "updatedAt"]
