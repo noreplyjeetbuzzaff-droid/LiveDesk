@@ -164,7 +164,7 @@ service cloud.firestore {
           'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'updatedAt'
+          'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'displayData', 'updatedAt'
         ]) &&
         data.trackingId == trackingId &&
         isValidId(data.trackingId) &&
@@ -172,6 +172,7 @@ service cloud.firestore {
         data.formTitle is string && data.formTitle.size() >= 1 && data.formTitle.size() <= 180 &&
         data.status in ['pending', 'approved', 'rejected'] &&
         data.displayDateTime is string && data.displayDateTime.size() >= 1 && data.displayDateTime.size() <= 64 &&
+        (!('displayData' in data) || (data.displayData is map && data.displayData.size() <= 25)) &&
         data.updatedAt is timestamp;
     }
 
@@ -265,7 +266,7 @@ service cloud.firestore {
         isValidOrderTracking(incoming(), trackingId) &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'updatedAt'
+          'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'displayData', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(trackingId);
     }

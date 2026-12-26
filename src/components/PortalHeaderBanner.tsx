@@ -57,7 +57,7 @@ export function PortalHeaderBanner({
         background: `linear-gradient(135deg, ${primaryColor} 0%, ${primaryColor}CC 48%, #0C2348 100%)`,
       }}
       className={`relative overflow-hidden text-white ${
-        compact ? 'px-5 py-5' : 'px-5 py-6 sm:px-7 sm:py-7'
+        compact ? 'px-3.5 py-3' : 'px-4 py-3.5 sm:px-6 sm:py-4'
       }`}
     >
       {/* Subtle diagonal glass streaks matching the reference portal header */}
@@ -75,23 +75,23 @@ export function PortalHeaderBanner({
       />
 
       <div
-        className={`relative z-10 flex items-center gap-4 ${
+        className={`relative z-10 flex items-center gap-3 ${
           isCenter ? 'flex-col text-center justify-center' : 'justify-between text-left'
         }`}
       >
-        <div className={`min-w-0 space-y-1 ${isCenter ? 'order-2' : 'flex-1'}`}>
-          <p className="text-xs font-medium text-white/85 truncate">
+        <div className={`min-w-0 space-y-0.5 ${isCenter ? 'order-2' : 'flex-1'}`}>
+          <p className="text-[11px] font-medium text-white/85 truncate">
             {subtitle || category || 'Fast Service Portal'}
           </p>
           <h2
-            className={`font-bold tracking-tight text-white leading-snug ${
-              compact ? 'text-lg' : 'text-xl sm:text-2xl'
+            className={`font-bold tracking-tight text-white leading-tight ${
+              compact ? 'text-base' : 'text-lg sm:text-xl'
             }`}
           >
             {title}
           </h2>
           {description && !compact && (
-            <p className="text-xs sm:text-[13px] text-white/80 leading-relaxed pt-0.5 line-clamp-2">
+            <p className="text-[11px] text-white/80 leading-snug line-clamp-1">
               {description}
             </p>
           )}
@@ -100,7 +100,7 @@ export function PortalHeaderBanner({
         <div
           className={`shrink-0 flex items-center justify-center rounded-full border-2 border-white/25 bg-white/10 shadow-inner ${
             isCenter ? 'order-1' : ''
-          } ${compact ? 'w-12 h-12' : 'w-14 h-14 sm:w-16 sm:h-16'}`}
+          } ${compact ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'}`}
         >
           {logoUrl ? (
             <img
@@ -109,7 +109,7 @@ export function PortalHeaderBanner({
               className="w-full h-full object-cover rounded-full"
             />
           ) : (
-            <Icon className={compact ? 'w-6 h-6 text-white' : 'w-7 h-7 sm:w-8 sm:h-8 text-white'} />
+            <Icon className={compact ? 'w-5 h-5 text-white' : 'w-5 h-5 sm:w-6 sm:h-6 text-white'} />
           )}
         </div>
       </div>

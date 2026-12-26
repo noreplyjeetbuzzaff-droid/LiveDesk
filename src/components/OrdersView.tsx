@@ -384,14 +384,21 @@ export function OrdersView({
                     {order.formTitle}
                   </p>
 
-                  <div className="space-y-0.5 pt-1 border-t border-slate-100 dark:border-slate-800/80">
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                      {getPrimarySummary(order)}
-                    </p>
-                    <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-                      {getMobileSummary(order)}
-                    </p>
-                    <p className="text-[10px] text-slate-400 tabular-nums">
+                  <div className="space-y-1 pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
+                    {Object.entries(order.data || {})
+                      .filter(([fid, val]) => !isPasswordField(order, fid, val) && val !== order.uidValue)
+                      .slice(0, 4)
+                      .map(([fid, val]) => (
+                        <div key={fid} className="flex items-baseline justify-between gap-2 text-[11px]">
+                          <span className="text-slate-400 truncate max-w-[44%] shrink-0">
+                            {order.fieldLabels?.[fid] || fid}:
+                          </span>
+                          <span className="font-medium text-slate-900 dark:text-slate-100 truncate text-right">
+                            {formatValueForDisplay(val)}
+                          </span>
+                        </div>
+                      ))}
+                    <p className="text-[10px] text-slate-400 tabular-nums pt-0.5">
                       {order.displayDateTime}
                     </p>
                   </div>

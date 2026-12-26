@@ -52,6 +52,7 @@ import {
   testConnection,
 } from './lib/firebase';
 import {
+  buildSafeOrderDisplayData,
   createOrSaveForm,
   deleteExistingForm,
   deleteOrder,
@@ -574,11 +575,18 @@ export default function App() {
   ) => {
     try {
       await updateOrderStatus(order.formId, order.id, status, notes);
+      const parentFormForTrack = forms.find((f) => f.id === order.formId);
       await syncOrderTrackingDoc({
         uidValue: order.uidValue || order.id,
         formTitle: order.formTitle,
         status,
         displayDateTime: order.displayDateTime,
+        displayData: buildSafeOrderDisplayData({
+          data: order.data,
+          fieldLabels: order.fieldLabels,
+          fields: parentFormForTrack?.fields,
+          uidValue: order.uidValue,
+        }),
       });
       setOrders((prev) =>
         prev.map((o) =>
@@ -626,11 +634,18 @@ export default function App() {
   ) => {
     try {
       await updateOrderData(order.formId, order.id, data, notes, status);
+      const parentFormForTrack = forms.find((f) => f.id === order.formId);
       await syncOrderTrackingDoc({
         uidValue: order.uidValue || order.id,
         formTitle: order.formTitle,
         status,
         displayDateTime: order.displayDateTime,
+        displayData: buildSafeOrderDisplayData({
+          data,
+          fieldLabels: order.fieldLabels,
+          fields: parentFormForTrack?.fields,
+          uidValue: order.uidValue,
+        }),
       });
       setOrders((prev) =>
         prev.map((o) => (o.id === order.id ? { ...o, data, notes, status } : o)),

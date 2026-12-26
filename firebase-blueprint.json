@@ -96,7 +96,7 @@
     },
     "OrderTracking": {
       "title": "OrderTracking",
-      "description": "Public non-PII order status lookup record indexed by sanitized Order ID / UID.",
+      "description": "Public non-password order status lookup record indexed by sanitized Order ID / UID.",
       "type": "object",
       "properties": {
         "trackingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -104,6 +104,7 @@
         "formTitle": { "type": "string", "maxLength": 180 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "displayDateTime": { "type": "string", "maxLength": 64 },
+        "displayData": { "type": "object", "description": "Bounded map (max 25 keys) of sanitized field label -> non-sensitive submitted value for order history." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["trackingId", "uidValue", "formTitle", "status", "displayDateTime", "updatedAt"]

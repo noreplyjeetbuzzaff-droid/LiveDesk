@@ -423,13 +423,20 @@ export async function savePublicSubmission(params: {
       updatedAt: new Date(),
     } as FormSubmission;
 
-    // Mirror non-PII order status metadata for exact-ID public order search
+    // Mirror non-password order status + submitted data summary for exact-ID order history search
     const trackingRaw = params.uidValue || subId;
+    const displayData = buildSafeOrderDisplayData({
+      data: docPayload.data,
+      fieldLabels,
+      fields: params.form.fields,
+      uidValue: params.uidValue,
+    });
     await syncOrderTrackingDoc({
       uidValue: trackingRaw,
       formTitle: docPayload.formTitle,
       status: 'pending',
       displayDateTime: docPayload.displayDateTime,
+      displayData,
     });
 
     return createdSubmission;
@@ -447,6 +454,63 @@ export interface PublicOrderTrackingInfo {
   formTitle: string;
   status: SubmissionStatus;
   displayDateTime: string;
+  displayData?: Record<string, string>;
+}
+
+export function buildSafeOrderDisplayData(params: {
+  data?: Record<string, any>;
+  fieldLabels?: Record<string, string>;
+  fields?: Array<{ id: string; label?: string; type?: string }>;
+  uidValue?: string;
+}): Record<string, string> {
+  const result: Record<string, string> = {};
+  const entries = Object.entries(params.data || {});
+  let count = 0;
+
+  for (const [fid, rawVal] of entries) {
+    if (count >= 25) break;
+    const meta = params.fields?.find((f) => f.id === fid);
+    const label = String(params.fieldLabels?.[fid] || meta?.label || fid).trim().slice(0, 60);
+    const lowerLabel = label.toLowerCase();
+
+    // Never expose passwords, confirm passwords, or password hashes in public order tracking
+    if (
+      meta?.type === 'password' ||
+      meta?.type === 'confirm_password' ||
+      lowerLabel.includes('পাসওয়ার্ড') ||
+      lowerLabel.includes('পাসওয়ার্ড') ||
+      lowerLabel.includes('password')
+    ) {
+      continue;
+    }
+
+    let formatted = '';
+    if (rawVal === null || rawVal === undefined) {
+      continue;
+    } else if (typeof rawVal === 'boolean') {
+      formatted = rawVal ? 'হ্যাঁ' : 'না';
+    } else if (Array.isArray(rawVal)) {
+      formatted = rawVal.map((item) => String(item)).join(', ');
+    } else if (typeof rawVal === 'object') {
+      if (rawVal.__kind === 'file' && rawVal.name) {
+        formatted = String(rawVal.name);
+      } else {
+        continue;
+      }
+    } else {
+      const str = String(rawVal).trim();
+      if (!str || str.startsWith('scrypt:') || str.startsWith('sha256:')) continue;
+      if (params.uidValue && str === params.uidValue) continue;
+      formatted = str;
+    }
+
+    if (!formatted) continue;
+    const uniqueKey = label in result ? `${label} (${count + 1})` : label;
+    result[uniqueKey.slice(0, 60)] = formatted.slice(0, 200);
+    count += 1;
+  }
+
+  return result;
 }
 
 export function sanitizeTrackingId(raw: string): string {
@@ -464,18 +528,23 @@ export async function syncOrderTrackingDoc(params: {
   formTitle: string;
   status: SubmissionStatus;
   displayDateTime: string;
+  displayData?: Record<string, string>;
 }): Promise<void> {
   const trackingId = sanitizeTrackingId(params.uidValue);
   if (!trackingId) return;
   try {
-    await setDoc(doc(db, 'orderTracking', trackingId), {
+    const payload: Record<string, any> = {
       trackingId,
       uidValue: String(params.uidValue || trackingId).trim().slice(0, BLUEPRINT_LIMITS.uidValueMax),
       formTitle: String(params.formTitle || 'অনলাইন ফর্ম').trim().slice(0, BLUEPRINT_LIMITS.formTitleMax),
       status: params.status,
       displayDateTime: String(params.displayDateTime || new Date().toLocaleString('en-GB')).slice(0, BLUEPRINT_LIMITS.displayDateMax),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (params.displayData && Object.keys(params.displayData).length > 0) {
+      payload.displayData = params.displayData;
+    }
+    await setDoc(doc(db, 'orderTracking', trackingId), payload);
   } catch (err) {
     // Non-blocking so submission/admin actions never fail if doc already exists for public user
     console.warn('Order tracking sync skipped:', err);
@@ -500,6 +569,16 @@ export async function lookupOrderStatusByUid(rawUid: string): Promise<PublicOrde
     const snap = await getDoc(doc(db, 'orderTracking', trackingId));
     if (!snap.exists()) return null;
     const data = snap.data() as Record<string, any>;
+    const rawDisplay =
+      data.displayData && typeof data.displayData === 'object' && !Array.isArray(data.displayData)
+        ? (data.displayData as Record<string, any>)
+        : {};
+    const displayData: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawDisplay)) {
+      if (v !== null && v !== undefined && String(v).trim()) {
+        displayData[String(k)] = String(v);
+      }
+    }
     return {
       trackingId: String(data.trackingId || trackingId),
       uidValue: String(data.uidValue || rawUid.trim()),
@@ -509,6 +588,7 @@ export async function lookupOrderStatusByUid(rawUid: string): Promise<PublicOrde
           ? data.status
           : 'pending',
       displayDateTime: String(data.displayDateTime || '—'),
+      displayData,
     };
   } catch (error) {
     if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
