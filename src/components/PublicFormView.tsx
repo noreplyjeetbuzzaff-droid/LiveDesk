@@ -152,6 +152,35 @@ export function PublicFormView({
     loadForm();
   }, [loadForm, currentUser?.uid]);
 
+  // Lock form scale against pinch/multi-touch/ctrl-wheel zoom on mobile while keeping vertical scroll smooth
+  useEffect(() => {
+    const preventPinch = (e: Event) => {
+      e.preventDefault();
+    };
+    const preventMultiTouchZoom = (e: TouchEvent) => {
+      if (e.touches.length > 1) {
+        e.preventDefault();
+      }
+    };
+    const preventCtrlWheelZoom = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('gesturestart', preventPinch, { passive: false });
+    document.addEventListener('gesturechange', preventPinch, { passive: false });
+    document.addEventListener('gestureend', preventPinch, { passive: false });
+    document.addEventListener('touchmove', preventMultiTouchZoom, { passive: false });
+    document.addEventListener('wheel', preventCtrlWheelZoom, { passive: false });
+    return () => {
+      document.removeEventListener('gesturestart', preventPinch);
+      document.removeEventListener('gesturechange', preventPinch);
+      document.removeEventListener('gestureend', preventPinch);
+      document.removeEventListener('touchmove', preventMultiTouchZoom);
+      document.removeEventListener('wheel', preventCtrlWheelZoom);
+    };
+  }, []);
+
   const setFieldValue = (fieldId: string, val: SubmissionFieldValue) => {
     setValues((prev) => ({ ...prev, [fieldId]: val }));
     setErrors((prev) => {
@@ -354,7 +383,7 @@ export function PublicFormView({
     'block text-[10px] font-semibold text-slate-700 mb-1 leading-tight truncate';
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden flex flex-col bg-white text-slate-900">
+    <div className="min-h-[100dvh] w-full max-w-full overflow-x-hidden flex flex-col bg-[#F4F7FB] text-slate-900 touch-pan-y">
       <main className="relative z-10 flex-1 w-full flex flex-col">
         <div className="w-full flex-1 flex flex-col">
           {loading ? (
@@ -494,15 +523,16 @@ export function PublicFormView({
               {/* Full-Width Header-attached Compact Status / Order History Search */}
               <OrderSearchCard inlineBar darkMode={false} />
 
-              {/* Full-Screen Spacious 2-Column Light Form Body (Mobile & Desktop) */}
-              <div className="flex-1 w-full px-3.5 sm:px-8 lg:px-14 xl:px-20 py-4 sm:py-7 space-y-3.5 sm:space-y-5 bg-white">
-                {globalError && (
-                  <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[10px] text-rose-700">
-                    {globalError}
-                  </div>
-                )}
+              {/* Full-Screen Balanced 2-Column Light Form Body (Zero Blank Space on Mobile) */}
+              <div className="flex-1 w-full flex flex-col justify-between bg-white">
+                <div className="flex-1 w-full px-3.5 sm:px-8 lg:px-14 xl:px-20 pt-4 pb-3 sm:py-7 flex flex-col gap-3.5 sm:gap-5">
+                  {globalError && (
+                    <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[10px] text-rose-700">
+                      {globalError}
+                    </div>
+                  )}
 
-                <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:gap-x-5 sm:gap-y-4 lg:gap-x-6">
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-3.5 sm:gap-x-5 sm:gap-y-4 lg:gap-x-6 content-start">
                   {form.fields.map((field) => {
                     const err = errors[field.id];
                     const val = values[field.id];
@@ -845,17 +875,38 @@ export function PublicFormView({
                       </div>
                     );
                   })}
+                  </div>
+
+                  {/* Compact guidance card fills lower mobile viewport cleanly */}
+                  <div className="mt-auto pt-2">
+                    <div className="rounded-xl border border-blue-100 bg-blue-50/55 px-3.5 py-3 space-y-1.5">
+                      <p className="text-[10px] font-bold text-blue-900">
+                        নির্দেশনা ও নিরাপত্তা তথ্য
+                      </p>
+                      <p className="text-[10px] text-slate-600 leading-relaxed">
+                        লাল চিহ্নিত (*) সব তথ্য সঠিকভাবে পূরণ করে নিচের বাটনে ক্লিক করুন। সাবমিট করার পর প্রাপ্ত ইউনিক আইডি / অর্ডার নম্বর দিয়ে উপরের সার্চ অপশন থেকে যেকোনো সময় অর্ডারের অবস্থা যাচাই করতে পারবেন।
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="pt-2">
+                {/* Pinned Full-Width Bottom Submit Action Dock */}
+                <div className="w-full shrink-0 border-t border-slate-200/80 bg-[#F4F7FB] px-3.5 sm:px-8 lg:px-14 xl:px-20 pt-3 pb-[max(14px,env(safe-area-inset-bottom))] space-y-2">
                   <button
                     type="submit"
                     disabled={submitting}
                     style={{ backgroundColor: accent }}
-                    className="w-full h-9 sm:h-11 px-4 rounded-lg text-white text-[10px] font-semibold shadow-sm transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                    className="w-full h-10 sm:h-11 px-4 rounded-lg text-white text-[10px] font-semibold shadow-sm transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
                   >
                     {submitting ? 'অর্ডার যাচাই হচ্ছে...' : form.design.buttonLabel || 'অর্ডার ও পেমেন্ট কনফার্ম করুন'}
                   </button>
+                  <div className="flex items-center justify-center gap-3 text-[10px] text-slate-500">
+                    <span>নিরাপদ তথ্য</span>
+                    <span className="text-slate-300">•</span>
+                    <span>দ্রুত যাচাই</span>
+                    <span className="text-slate-300">•</span>
+                    <span>তাৎক্ষণিক রসিদ</span>
+                  </div>
                 </div>
               </div>
             </form>
