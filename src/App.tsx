@@ -748,6 +748,45 @@ export default function App() {
     });
   };
 
+  const confirmDeleteOrdersBulk = (targetOrders: FormSubmission[], onDone?: () => void) => {
+    if (targetOrders.length === 0) return;
+    setConfirmState({
+      open: true,
+      title: `${targetOrders.length}টি অর্ডার মুছে ফেলবেন?`,
+      description: `মার্ক করা ${targetOrders.length}টি অর্ডার স্থায়ীভাবে মুছে ফেলা হবে। এটি আর ফিরিয়ে আনা যাবে না।`,
+      confirmLabel: `${targetOrders.length}টি মুছে ফেলুন`,
+      destructive: true,
+      loading: false,
+      action: async () => {
+        const results = await Promise.allSettled(
+          targetOrders.map(async (order) => {
+            await deleteOrder(order.formId, order.id);
+            await deleteOrderTrackingDoc(order.uidValue, order.id);
+            return order.id;
+          }),
+        );
+        const deletedIds = new Set<string>();
+        let failedCount = 0;
+        for (const r of results) {
+          if (r.status === 'fulfilled') deletedIds.add(r.value);
+          else failedCount++;
+        }
+        if (deletedIds.size > 0) {
+          setOrders((prev) => prev.filter((o) => !deletedIds.has(o.id)));
+        }
+        onDone?.();
+        if (failedCount === 0) {
+          notify(`${deletedIds.size}টি অর্ডার সফলভাবে মুছে ফেলা হয়েছে।`, 'success');
+        } else {
+          notify(
+            `${deletedIds.size}টি মুছে ফেলা হয়েছে, ${failedCount}টি মুছতে সমস্যা হয়েছে।`,
+            'error',
+          );
+        }
+      },
+    });
+  };
+
   // ------------------------------------------------------------------
   // Google Sheets Actions (with explicit confirmation for mutations!)
   // ------------------------------------------------------------------
@@ -1414,6 +1453,7 @@ export default function App() {
               onUpdateStatus={handleUpdateOrderStatus}
               onUpdateOrder={handleUpdateOrderData}
               onDeleteOrder={confirmDeleteOrder}
+              onDeleteOrdersBulk={confirmDeleteOrdersBulk}
               onSyncUnsynced={handleSyncUnsyncedAll}
             />
           )}

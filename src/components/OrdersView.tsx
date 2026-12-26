@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -37,6 +37,7 @@ interface OrdersViewProps {
     status: SubmissionStatus,
   ) => Promise<void>;
   onDeleteOrder: (order: FormSubmission) => void;
+  onDeleteOrdersBulk?: (orders: FormSubmission[], onDone?: () => void) => void;
   onSyncUnsynced: (formId?: string) => void;
 }
 
@@ -53,6 +54,7 @@ export function OrdersView({
   onUpdateStatus,
   onUpdateOrder,
   onDeleteOrder,
+  onDeleteOrdersBulk,
   onSyncUnsynced,
 }: OrdersViewProps) {
   const [formFilter, setFormFilter] = useState(initialFormFilter);
@@ -69,9 +71,22 @@ export function OrdersView({
   const [verifyFeedback, setVerifyFeedback] = useState<{ matched: boolean; text: string } | null>(null);
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
   const [printOrder, setPrintOrder] = useState<FormSubmission | null>(null);
+  const [printMode, setPrintMode] = useState<'single' | 'selected' | 'all'>('all');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   const handlePrintAll = () => {
     setPrintOrder(null);
+    setPrintMode('all');
+    window.setTimeout(() => {
+      window.print();
+    }, 80);
+  };
+
+  const handlePrintSelected = () => {
+    if (selectedOrders.length === 0) return;
+    setPrintOrder(null);
+    setPrintMode('selected');
     window.setTimeout(() => {
       window.print();
     }, 80);
@@ -79,6 +94,7 @@ export function OrdersView({
 
   const handlePrintSingleOrder = (order: FormSubmission) => {
     setPrintOrder(order);
+    setPrintMode('single');
     window.setTimeout(() => {
       window.print();
     }, 80);
@@ -101,6 +117,47 @@ export function OrdersView({
       );
     });
   }, [orders, formFilter, statusFilter, searchTerm]);
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedOrders = useMemo(
+    () => orders.filter((o) => selectedIdSet.has(o.id)),
+    [orders, selectedIdSet],
+  );
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((o) => selectedIdSet.has(o.id));
+  const someFilteredSelected =
+    filtered.some((o) => selectedIdSet.has(o.id)) && !allFilteredSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someFilteredSelected;
+    }
+  }, [someFilteredSelected]);
+
+  const toggleSelectOrder = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const filteredIdSet = new Set(filtered.map((o) => o.id));
+      setSelectedIds((prev) => prev.filter((id) => !filteredIdSet.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...filtered.map((o) => o.id)]);
+      setSelectedIds(Array.from(merged));
+    }
+  };
+
+  const handleBulkDeleteClick = () => {
+    if (selectedOrders.length === 0) return;
+    if (onDeleteOrdersBulk) {
+      onDeleteOrdersBulk(selectedOrders, () => setSelectedIds([]));
+    } else if (selectedOrders[0]) {
+      onDeleteOrder(selectedOrders[0]);
+    }
+  };
 
   const unsyncedCount = useMemo(
     () =>
@@ -372,6 +429,54 @@ export function OrdersView({
         </div>
       </div>
 
+      {/* Contextual Bulk Selection Action Bar */}
+      {(selectedOrders.length > 0 || (viewMode === 'cards' && filtered.length > 0)) && (
+        <div className="print:hidden flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50/80 dark:bg-blue-950/30">
+          <div className="flex items-center gap-2.5">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[10px] font-semibold text-slate-800 dark:text-slate-100">
+              <input
+                type="checkbox"
+                checked={allFilteredSelected}
+                onChange={toggleSelectAllFiltered}
+                className="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer"
+              />
+              {selectedOrders.length > 0
+                ? `${selectedOrders.length}টি অর্ডার মার্ক করা হয়েছে`
+                : `সবগুলো মার্ক করুন (${filtered.length})`}
+            </label>
+          </div>
+
+          {selectedOrders.length > 0 && (
+            <div className="flex items-center flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={handlePrintSelected}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-semibold transition-colors whitespace-nowrap"
+              >
+                <Printer className="w-3 h-3" />
+                মার্ক করা লিস্ট প্রিন্ট ({selectedOrders.length})
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDeleteClick}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-semibold transition-colors whitespace-nowrap"
+              >
+                <Trash2 className="w-3 h-3" />
+                মার্ক করা ডিলিট ({selectedOrders.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-[10px] font-medium transition-colors"
+              >
+                <X className="w-3 h-3" />
+                বাতিল
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Table or Small View Cards */}
       <div className="print:hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         {loading ? (
@@ -386,20 +491,35 @@ export function OrdersView({
           </div>
         ) : viewMode === 'cards' ? (
           <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 bg-slate-50/60 dark:bg-[#0B1424]/60">
-            {filtered.map((order) => (
+            {filtered.map((order) => {
+              const isSelected = selectedIdSet.has(order.id);
+              return (
               <article
                 key={order.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1B2E] p-3.5 flex flex-col justify-between gap-3 hover:border-blue-400/60 dark:hover:border-blue-500/60 transition-colors"
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                  isSelected
+                    ? 'border-blue-500 ring-1 ring-blue-500/30 bg-blue-50/50 dark:bg-blue-950/25'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1B2E] hover:border-blue-400/60 dark:hover:border-blue-500/60'
+                }`}
               >
                 <div className="space-y-2 min-w-0">
                   <div className="flex items-start justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openDetails(order)}
-                      className="font-mono text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline truncate text-left"
-                    >
-                      {order.uidValue || order.id}
-                    </button>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectOrder(order.id)}
+                        aria-label={`অর্ডার মার্ক করুন ${order.uidValue || order.id}`}
+                        className="w-3.5 h-3.5 rounded accent-blue-600 shrink-0 cursor-pointer"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => openDetails(order)}
+                        className="font-mono text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline truncate text-left"
+                      >
+                        {order.uidValue || order.id}
+                      </button>
+                    </div>
                     <span
                       className={`text-[10px] font-bold whitespace-nowrap shrink-0 ${
                         order.status === 'approved'
@@ -489,14 +609,25 @@ export function OrdersView({
                   </div>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-[10px]">
               <thead>
                 <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                  <th className="text-left px-5 py-3">UID / Order ID</th>
+                  <th className="w-10 px-4 py-3 text-left">
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                      aria-label="সব অর্ডার মার্ক করুন"
+                      className="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer"
+                    />
+                  </th>
+                  <th className="text-left px-3 py-3">UID / Order ID</th>
                   <th className="text-left px-4 py-3">ফর্ম</th>
                   <th className="text-left px-4 py-3">নাম / তথ্য</th>
                   <th className="text-left px-4 py-3">মোবাইল</th>
@@ -507,12 +638,27 @@ export function OrdersView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filtered.map((order) => (
+                {filtered.map((order) => {
+                  const isSelected = selectedIdSet.has(order.id);
+                  return (
                   <tr
                     key={order.id}
-                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                    className={`transition-colors ${
+                      isSelected
+                        ? 'bg-blue-50/70 dark:bg-blue-950/30'
+                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                    }`}
                   >
-                    <td className="px-5 py-3 font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-400 whitespace-nowrap">
+                    <td className="px-4 py-3">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectOrder(order.id)}
+                        aria-label={`অর্ডার মার্ক করুন ${order.uidValue || order.id}`}
+                        className="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer"
+                      />
+                    </td>
+                    <td className="px-3 py-3 font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-400 whitespace-nowrap">
                       {order.uidValue || order.id}
                     </td>
                     <td className="px-4 py-3 text-[10px] text-slate-700 dark:text-slate-300 max-w-[160px] truncate">
@@ -592,7 +738,8 @@ export function OrdersView({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -851,7 +998,7 @@ export function OrdersView({
 
       {/* Print-only View (No window.open needed) */}
       <div className="hidden print:block text-slate-900 bg-white p-6 space-y-5">
-        {printOrder ? (
+        {printMode === 'single' && printOrder ? (
           <div className="max-w-2xl mx-auto border border-slate-300 rounded-xl p-6 space-y-5">
             <div className="flex items-start justify-between gap-4 border-b border-slate-300 pb-4">
               <div>
@@ -892,47 +1039,58 @@ export function OrdersView({
             </p>
           </div>
         ) : (
-          <div className="space-y-4">
-            <div className="flex items-end justify-between border-b border-slate-300 pb-3">
-              <div>
-                <h1 className="text-[10px] font-bold text-slate-900">অর্ডার ও সাবমিশন রিপোর্ট</h1>
-                <p className="text-[10px] text-slate-600 mt-0.5">
-                  মোট অর্ডার: {filtered.length}টি · প্রিন্ট তারিখ: {new Date().toLocaleString('en-GB')}
-                </p>
-              </div>
-            </div>
+          (() => {
+            const listToPrint = printMode === 'selected' ? selectedOrders : filtered;
+            return (
+              <div className="space-y-4">
+                <div className="flex items-end justify-between border-b border-slate-300 pb-3">
+                  <div>
+                    <h1 className="text-[10px] font-bold text-slate-900">
+                      {printMode === 'selected'
+                        ? 'মার্ক করা অর্ডার তালিকা'
+                        : 'অর্ডার ও সাবমিশন রিপোর্ট'}
+                    </h1>
+                    <p className="text-[10px] text-slate-600 mt-0.5">
+                      মোট অর্ডার: {listToPrint.length}টি · প্রিন্ট তারিখ: {new Date().toLocaleString('en-GB')}
+                    </p>
+                  </div>
+                </div>
 
-            <table className="w-full text-[10px] border-collapse">
-              <thead>
-                <tr className="border-b border-slate-400 text-left">
-                  <th className="py-2 pr-3">UID</th>
-                  <th className="py-2 pr-3">ফর্ম</th>
-                  <th className="py-2 pr-3">নাম / তথ্য</th>
-                  <th className="py-2 pr-3">মোবাইল</th>
-                  <th className="py-2 pr-3">তারিখ ও সময়</th>
-                  <th className="py-2 pr-3">অবস্থা</th>
-                  <th className="py-2">Sheet</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {filtered.map((order) => (
-                  <tr key={order.id}>
-                    <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
-                      {order.uidValue || order.id}
-                    </td>
-                    <td className="py-2 pr-3">{order.formTitle}</td>
-                    <td className="py-2 pr-3">{getPrimarySummary(order)}</td>
-                    <td className="py-2 pr-3 font-mono whitespace-nowrap">{getMobileSummary(order)}</td>
-                    <td className="py-2 pr-3 whitespace-nowrap">{order.displayDateTime}</td>
-                    <td className="py-2 pr-3 font-semibold whitespace-nowrap">
-                      {getStatusLabelBn(order.status)}
-                    </td>
-                    <td className="py-2 whitespace-nowrap">{order.sheetSynced ? 'সিঙ্কড' : 'বাকি'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                <table className="w-full text-[10px] border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-400 text-left">
+                      <th className="py-2 pr-2">#</th>
+                      <th className="py-2 pr-3">UID</th>
+                      <th className="py-2 pr-3">ফর্ম</th>
+                      <th className="py-2 pr-3">নাম / তথ্য</th>
+                      <th className="py-2 pr-3">মোবাইল</th>
+                      <th className="py-2 pr-3">তারিখ ও সময়</th>
+                      <th className="py-2 pr-3">অবস্থা</th>
+                      <th className="py-2">Sheet</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {listToPrint.map((order, idx) => (
+                      <tr key={order.id}>
+                        <td className="py-2 pr-2 tabular-nums">{idx + 1}</td>
+                        <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                          {order.uidValue || order.id}
+                        </td>
+                        <td className="py-2 pr-3">{order.formTitle}</td>
+                        <td className="py-2 pr-3">{getPrimarySummary(order)}</td>
+                        <td className="py-2 pr-3 font-mono whitespace-nowrap">{getMobileSummary(order)}</td>
+                        <td className="py-2 pr-3 whitespace-nowrap">{order.displayDateTime}</td>
+                        <td className="py-2 pr-3 font-semibold whitespace-nowrap">
+                          {getStatusLabelBn(order.status)}
+                        </td>
+                        <td className="py-2 whitespace-nowrap">{order.sheetSynced ? 'সিঙ্কড' : 'বাকি'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()
         )}
       </div>
     </div>

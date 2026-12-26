@@ -344,10 +344,8 @@ export function PublicFormView({
     }
   };
 
-  // Clean light 2-column portal card matching the reference design on both mobile and desktop
+  // Full-screen clean light 2-column portal layout on both mobile and desktop
   const accent = form?.design.primaryColor || '#1D6FD8';
-  const maxWidthClass =
-    form?.design.layoutWidth === 'wide' ? 'max-w-3xl' : 'max-w-[600px]';
 
   const inputBaseClass =
     'bg-white text-slate-800 placeholder:text-slate-400 border-slate-200 hover:border-slate-300 focus:border-blue-500 focus:ring-blue-500/15';
@@ -356,49 +354,51 @@ export function PublicFormView({
     'block text-[10px] font-semibold text-slate-700 mb-1 leading-tight truncate';
 
   return (
-    <div className="min-h-screen overflow-x-hidden flex flex-col bg-[#F4F7FB] text-slate-900">
-      <main className="relative z-10 flex-1 px-2.5 sm:px-5 py-3 sm:py-8 flex flex-col justify-start sm:justify-center">
-        <div className={`mx-auto w-full ${maxWidthClass}`}>
+    <div className="min-h-screen w-full overflow-x-hidden flex flex-col bg-white text-slate-900">
+      <main className="relative z-10 flex-1 w-full flex flex-col">
+        <div className="w-full flex-1 flex flex-col">
           {loading ? (
-            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-[0_8px_30px_rgba(15,23,42,0.06)] animate-pulse">
-              <div className="h-24 bg-blue-100/80" />
-              <div className="p-4 sm:p-6 grid grid-cols-2 gap-3">
+            <div className="w-full flex-1 flex flex-col bg-white animate-pulse">
+              <div className="h-24 sm:h-28 bg-blue-100/80 w-full" />
+              <div className="p-4 sm:px-8 lg:px-14 xl:px-20 sm:py-8 grid grid-cols-2 gap-3.5 sm:gap-5">
                 <div className="space-y-1.5">
-                  <div className="h-2.5 bg-slate-200 rounded w-1/2" />
-                  <div className="h-8 bg-slate-100 rounded-lg" />
+                  <div className="h-2.5 bg-slate-200 rounded w-1/3" />
+                  <div className="h-9 sm:h-10 bg-slate-100 rounded-lg" />
                 </div>
                 <div className="space-y-1.5">
-                  <div className="h-2.5 bg-slate-200 rounded w-1/2" />
-                  <div className="h-8 bg-slate-100 rounded-lg" />
+                  <div className="h-2.5 bg-slate-200 rounded w-1/3" />
+                  <div className="h-9 sm:h-10 bg-slate-100 rounded-lg" />
                 </div>
                 <div className="space-y-1.5">
-                  <div className="h-2.5 bg-slate-200 rounded w-1/2" />
-                  <div className="h-8 bg-slate-100 rounded-lg" />
+                  <div className="h-2.5 bg-slate-200 rounded w-1/3" />
+                  <div className="h-9 sm:h-10 bg-slate-100 rounded-lg" />
                 </div>
                 <div className="space-y-1.5">
-                  <div className="h-2.5 bg-slate-200 rounded w-1/2" />
-                  <div className="h-8 bg-slate-100 rounded-lg" />
+                  <div className="h-2.5 bg-slate-200 rounded w-1/3" />
+                  <div className="h-9 sm:h-10 bg-slate-100 rounded-lg" />
                 </div>
-                <div className="col-span-2 h-9 bg-blue-200/70 rounded-lg mt-2" />
+                <div className="col-span-2 h-10 sm:h-11 bg-blue-200/70 rounded-lg mt-2" />
               </div>
             </div>
           ) : reason === 'auth_required' ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-4 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
-              <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
-                <Lock className="w-5 h-5" />
+            <div className="w-full flex-1 flex items-center justify-center p-6 sm:p-10 bg-[#F4F7FB]">
+              <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-4 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
+                <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h1 className="text-[10px] font-bold text-slate-900">
+                    এই ফর্মটি প্রাইভেট
+                  </h1>
+                  <p className="text-[10px] text-slate-600">
+                    ফর্মটি পূরণ করার জন্য অনুগ্রহ করে আপনার Google অ্যাকাউন্ট দিয়ে লগইন করুন।
+                  </p>
+                </div>
+                <GoogleSignInButton onClick={onSignIn} label="Google দিয়ে সাইন ইন করুন" />
               </div>
-              <div className="space-y-1">
-                <h1 className="text-[10px] font-bold text-slate-900">
-                  এই ফর্মটি প্রাইভেট
-                </h1>
-                <p className="text-[10px] text-slate-600">
-                  ফর্মটি পূরণ করার জন্য অনুগ্রহ করে আপনার Google অ্যাকাউন্ট দিয়ে লগইন করুন।
-                </p>
-              </div>
-              <GoogleSignInButton onClick={onSignIn} label="Google দিয়ে সাইন ইন করুন" />
             </div>
           ) : !form || reason === 'not_found' || reason === 'inactive' ? (
-            <div className="flex flex-col items-center text-center space-y-2 py-4">
+            <div className="w-full flex-1 flex flex-col items-center justify-center text-center space-y-2 p-6 bg-[#F4F7FB]">
               <div className="w-full max-w-lg h-[280px] sm:h-[320px]">
                 <Upgrading3DScene darkMode={false} />
               </div>
@@ -414,7 +414,7 @@ export function PublicFormView({
               </div>
             </div>
           ) : submittedReceipt ? (
-            <div className="rounded-2xl overflow-hidden border border-slate-200/90 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
+            <div className="w-full flex-1 flex flex-col bg-white">
               <PortalHeaderBanner
                 subtitle={form.design.bannerSubtitle || form.category || 'Order Confirmation'}
                 title={form.title}
@@ -426,7 +426,7 @@ export function PublicFormView({
 
               <OrderSearchCard inlineBar darkMode={false} />
 
-              <div className="p-5 sm:p-7 text-center space-y-4">
+              <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 text-center space-y-4">
                 <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto border border-emerald-200">
                   <CheckCircle2 className="w-7 h-7" />
                 </div>
@@ -478,9 +478,9 @@ export function PublicFormView({
             <form
               onSubmit={handleSubmit}
               noValidate
-              className="rounded-2xl overflow-hidden border border-slate-200/90 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)]"
+              className="w-full flex-1 flex flex-col bg-white"
             >
-              {/* Blue Gradient Banner Header matching the reference design */}
+              {/* Full-Screen Blue Gradient Banner Header */}
               <PortalHeaderBanner
                 subtitle={form.design.bannerSubtitle || form.category || 'Fast Service Portal'}
                 title={form.title}
@@ -491,18 +491,18 @@ export function PublicFormView({
                 align={form.design.headerAlign || 'left'}
               />
 
-              {/* Header-attached Compact Status / Order History Search */}
+              {/* Full-Width Header-attached Compact Status / Order History Search */}
               <OrderSearchCard inlineBar darkMode={false} />
 
-              {/* Compact 2-Column Light Form Body (Mobile & Desktop) */}
-              <div className="p-3.5 sm:p-6 space-y-3 sm:space-y-4 bg-white">
+              {/* Full-Screen Spacious 2-Column Light Form Body (Mobile & Desktop) */}
+              <div className="flex-1 w-full px-3.5 sm:px-8 lg:px-14 xl:px-20 py-4 sm:py-7 space-y-3.5 sm:space-y-5 bg-white">
                 {globalError && (
-                  <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[10px] text-rose-700">
+                  <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[10px] text-rose-700">
                     {globalError}
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-x-2.5 gap-y-2.5 sm:gap-x-4 sm:gap-y-3">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:gap-x-5 sm:gap-y-4 lg:gap-x-6">
                   {form.fields.map((field) => {
                     const err = errors[field.id];
                     const val = values[field.id];
@@ -847,12 +847,12 @@ export function PublicFormView({
                   })}
                 </div>
 
-                <div className="pt-1.5">
+                <div className="pt-2">
                   <button
                     type="submit"
                     disabled={submitting}
                     style={{ backgroundColor: accent }}
-                    className="w-full h-9 sm:h-10 px-4 rounded-lg text-white text-[10px] font-semibold shadow-sm transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                    className="w-full h-9 sm:h-11 px-4 rounded-lg text-white text-[10px] font-semibold shadow-sm transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
                   >
                     {submitting ? 'অর্ডার যাচাই হচ্ছে...' : form.design.buttonLabel || 'অর্ডার ও পেমেন্ট কনফার্ম করুন'}
                   </button>
