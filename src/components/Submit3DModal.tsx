@@ -51,10 +51,10 @@ export function Submit3DModal({ open, stage, darkMode }: Submit3DModalProps) {
         {/* Status copy & progress bar */}
         <div className="p-6 text-center space-y-4">
           <div className="space-y-1.5">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+            <h3 className="text-[10px] font-bold text-slate-900 dark:text-white">
               {info.title}
             </h3>
-            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+            <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed">
               {info.subtitle}
             </p>
           </div>
@@ -66,7 +66,7 @@ export function Submit3DModal({ open, stage, darkMode }: Submit3DModalProps) {
             />
           </div>
 
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">
             দয়া করে এই পেজটি বন্ধ করবেন না
           </p>
         </div>

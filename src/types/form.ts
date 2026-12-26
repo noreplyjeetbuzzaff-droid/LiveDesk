@@ -95,6 +95,12 @@ export interface FormSheetConfig {
   appsScriptUrl?: string;
 }
 
+export interface FormTelegramConfig {
+  enabled: boolean;
+  botToken: string;
+  chatId: string;
+}
+
 export interface DynamicForm {
   id: string;
   slug: string;

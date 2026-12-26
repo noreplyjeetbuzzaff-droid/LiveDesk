@@ -453,3 +453,94 @@ export async function callAppsScript(
   return parsed;
 }
 
+// ------------------------------------------------------------------
+// Telegram Bot Per-Form Notification Helpers
+// ------------------------------------------------------------------
+export const TELEGRAM_TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_\-]{20,100}$/;
+export const TELEGRAM_CHAT_ID_RE = /^-?\d{4,20}$|^@[A-Za-z0-9_]{5,64}$/;
+
+export async function saveTelegramConfigToServer(params: {
+  formId: string;
+  enabled: boolean;
+  botToken: string;
+  chatId: string;
+}): Promise<boolean> {
+  try {
+    const res = await fetch('/api/telegram/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const data = await tryParseJson(res);
+    return Boolean(res.ok && data?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function testTelegramNotification(params: {
+  botToken: string;
+  chatId: string;
+  formTitle: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = params.botToken.trim();
+  const chatId = params.chatId.trim();
+  if (!TELEGRAM_TOKEN_RE.test(token)) {
+    return { ok: false, error: 'সঠিক Telegram Bot Token লিখুন।' };
+  }
+  if (!TELEGRAM_CHAT_ID_RE.test(chatId)) {
+    return { ok: false, error: 'সঠিক Telegram Chat ID লিখুন।' };
+  }
+  try {
+    const res = await fetch('/api/telegram/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botToken: token, chatId, formTitle: params.formTitle }),
+    });
+    const data = await tryParseJson(res);
+    if (data && typeof data.ok === 'boolean') {
+      return data.ok ? { ok: true } : { ok: false, error: data.error || 'টেস্ট মেসেজ পাঠানো যায়নি।' };
+    }
+  } catch {
+    // Fallback below for static deployments without Express backend
+  }
+
+  try {
+    const directRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: `✅ Telegram সংযোগ সফল হয়েছে!\nফর্ম: ${params.formTitle}\nসময়: ${formatDhakaDateTime(new Date())}`,
+        disable_web_page_preview: true,
+      }),
+    });
+    const directData = await directRes.json().catch(() => null);
+    if (directRes.ok && directData?.ok) return { ok: true };
+    return { ok: false, error: directData?.description || 'Telegram টেস্ট মেসেজ পাঠানো যায়নি।' };
+  } catch {
+    return { ok: false, error: 'Telegram সার্ভারে সংযোগ করা যায়নি।' };
+  }
+}
+
+export async function triggerTelegramOrderAlert(params: {
+  formId: string;
+  formTitle: string;
+  uidValue: string;
+  displayDateTime: string;
+  data: Record<string, any>;
+  fieldLabels: Record<string, string>;
+  fields: Array<{ id: string; label?: string; type?: string }>;
+}): Promise<void> {
+  try {
+    await fetch('/api/telegram/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+  } catch {
+    // Non-blocking so form submission always completes smoothly
+  }
+}
+
+

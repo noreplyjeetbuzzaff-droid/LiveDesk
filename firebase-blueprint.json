@@ -108,6 +108,19 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["trackingId", "uidValue", "formTitle", "status", "displayDateTime", "updatedAt"]
+    },
+    "FormSecret": {
+      "title": "FormSecret",
+      "description": "Admin-only per-form secret settings such as Telegram Bot Token and Chat ID.",
+      "type": "object",
+      "properties": {
+        "formId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "telegramEnabled": { "type": "boolean" },
+        "telegramBotToken": { "type": "string", "maxLength": 180 },
+        "telegramChatId": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["formId", "telegramEnabled", "telegramBotToken", "telegramChatId", "updatedAt"]
     }
   },
   "firestore": {
@@ -118,6 +131,10 @@
     "/forms/{formId}": {
       "schema": { "$ref": "#/entities/DynamicForm" },
       "description": "Dynamic form schemas and settings."
+    },
+    "/formSecrets/{formId}": {
+      "schema": { "$ref": "#/entities/FormSecret" },
+      "description": "Admin-only per-form Telegram Bot Token and Chat ID configuration."
     },
     "/formSlugs/{slug}": {
       "schema": { "$ref": "#/entities/FormSlug" },

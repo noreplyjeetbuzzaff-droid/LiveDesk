@@ -98,7 +98,7 @@ export function OrderSearchCard({
   const resultPanel = (
     <>
       {error && (
-        <p className={`mt-2 text-[11px] text-left ${darkMode ? 'text-red-400' : 'text-red-600'}`}>
+        <p className={`mt-2 text-[10px] text-left ${darkMode ? 'text-red-400' : 'text-red-600'}`}>
           {error}
         </p>
       )}
@@ -112,7 +112,7 @@ export function OrderSearchCard({
           }`}
         >
           <div>
-            <p className={`text-[11px] font-medium ${darkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+            <p className={`text-[10px] font-medium ${darkMode ? 'text-slate-100' : 'text-slate-800'}`}>
               এই অর্ডার আইডিতে কোনো তথ্য পাওয়া যায়নি।
             </p>
             <p className={`text-[10px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -137,12 +137,12 @@ export function OrderSearchCard({
               <p className={`text-[10px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                 অর্ডার আইডি
               </p>
-              <p className={`text-xs font-mono font-bold break-all ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+              <p className={`text-[10px] font-mono font-bold break-all ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                 {result.uidValue}
               </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${statusMeta.className}`}>
+              <span className={`inline-flex items-center gap-1 text-[10px] font-bold ${statusMeta.className}`}>
                 <StatusIcon className="w-3.5 h-3.5" />
                 {statusMeta.label}
               </span>
@@ -158,7 +158,7 @@ export function OrderSearchCard({
           </div>
 
           <div
-            className={`grid grid-cols-2 gap-x-3 gap-y-1 pt-1.5 border-t text-[11px] ${
+            className={`grid grid-cols-2 gap-x-3 gap-y-1 pt-1.5 border-t text-[10px] ${
               darkMode ? 'border-white/10' : 'border-black/10'
             }`}
           >
@@ -189,7 +189,7 @@ export function OrderSearchCard({
                 {submittedEntries.map(([label, value]) => (
                   <div
                     key={label}
-                    className={`flex items-baseline justify-between gap-2 text-[11px] rounded-md px-2 py-1 ${
+                    className={`flex items-baseline justify-between gap-2 text-[10px] rounded-md px-2 py-1 ${
                       darkMode ? 'bg-black/20' : 'bg-white/70'
                     }`}
                   >
@@ -235,7 +235,7 @@ export function OrderSearchCard({
                 if (error) setError(null);
               }}
               placeholder="স্ট্যাটাস / অর্ডার হিস্টোরি খুঁজুন (UID লিখুন)..."
-              className={`w-full h-8 pl-8 pr-7 text-[11px] sm:text-xs font-mono rounded-lg border focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 ${
+              className={`w-full h-8 pl-8 pr-7 text-[10px] font-mono rounded-lg border focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 ${
                 darkMode
                   ? 'border-slate-700/80 bg-[#1B273A] text-white placeholder:text-slate-400'
                   : 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
@@ -257,7 +257,7 @@ export function OrderSearchCard({
           <button
             type="submit"
             disabled={loading}
-            className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
+            className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'খুঁজুন'}
           </button>
@@ -277,10 +277,10 @@ export function OrderSearchCard({
       } ${compact ? 'p-4' : 'p-5'}`}
     >
       <div className="mb-3 text-left">
-        <h2 className={`text-sm font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+        <h2 className={`text-[10px] font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
           স্ট্যাটাস অনুসন্ধান
         </h2>
-        <p className={`text-[11px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+        <p className={`text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
           আপনার অর্ডার আইডি বা UID দিয়ে হিস্টোরি ও অবস্থা জানুন।
         </p>
       </div>
@@ -296,7 +296,7 @@ export function OrderSearchCard({
               if (error) setError(null);
             }}
             placeholder="যেমন: ORD-2026-XXXXXX"
-            className={`w-full h-9 pl-9 pr-7 text-xs font-mono rounded-lg border focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 ${
+            className={`w-full h-9 pl-9 pr-7 text-[10px] font-mono rounded-lg border focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 ${
               darkMode
                 ? 'border-slate-700/80 bg-[#1B273A] text-white placeholder:text-slate-400'
                 : 'border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400'
@@ -318,7 +318,7 @@ export function OrderSearchCard({
         <button
           type="submit"
           disabled={loading}
-          className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
+          className="h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'খুঁজুন'}
         </button>

@@ -18,6 +18,7 @@ import type {
   AppSettings,
   DynamicForm,
   FormSubmission,
+  FormTelegramConfig,
   SubmissionStatus,
 } from '../types/form';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -297,6 +298,46 @@ export async function updateFormSheetConfig(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ------------------------------------------------------------------
+// Admin-Only Per-Form Telegram Secret Config (/formSecrets/{formId})
+// ------------------------------------------------------------------
+export async function fetchFormTelegramConfig(formId: string): Promise<FormTelegramConfig> {
+  const safeId = sanitizeId(formId, 'form');
+  try {
+    const snap = await getDoc(doc(db, 'formSecrets', safeId));
+    if (!snap.exists()) {
+      return { enabled: false, botToken: '', chatId: '' };
+    }
+    const data = snap.data() as Record<string, any>;
+    return {
+      enabled: Boolean(data.telegramEnabled),
+      botToken: String(data.telegramBotToken || ''),
+      chatId: String(data.telegramChatId || ''),
+    };
+  } catch {
+    return { enabled: false, botToken: '', chatId: '' };
+  }
+}
+
+export async function saveFormTelegramConfig(
+  formId: string,
+  config: FormTelegramConfig,
+): Promise<void> {
+  const safeId = sanitizeId(formId, 'form');
+  const path = `formSecrets/${safeId}`;
+  try {
+    await setDoc(doc(db, 'formSecrets', safeId), {
+      formId: safeId,
+      telegramEnabled: Boolean(config.enabled),
+      telegramBotToken: String(config.botToken || '').trim().slice(0, 180),
+      telegramChatId: String(config.chatId || '').trim().slice(0, 80),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 

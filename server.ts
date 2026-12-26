@@ -1046,6 +1046,181 @@ function createApp() {
     }
   });
 
+  // ------------------------------------------------------------------
+  // Telegram Bot Per-Form Notification Routes (credentials stay server-side)
+  // ------------------------------------------------------------------
+  const TELEGRAM_TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_\-]{20,100}$/;
+  const TELEGRAM_CHAT_ID_RE = /^-?\d{4,20}$|^@[A-Za-z0-9_]{5,64}$/;
+  const TELEGRAM_STORE_PATH = path.join(__dirname, '.telegram-secrets.json');
+
+  interface StoredTelegramConfig {
+    enabled: boolean;
+    botToken: string;
+    chatId: string;
+    updatedAt: string;
+  }
+
+  const readTelegramStore = (): Record<string, StoredTelegramConfig> => {
+    try {
+      if (!fs.existsSync(TELEGRAM_STORE_PATH)) return {};
+      const parsed = JSON.parse(fs.readFileSync(TELEGRAM_STORE_PATH, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeTelegramStore = (store: Record<string, StoredTelegramConfig>) => {
+    try {
+      fs.writeFileSync(TELEGRAM_STORE_PATH, JSON.stringify(store, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    } catch (err) {
+      console.warn('Could not persist telegram config:', err);
+    }
+  };
+
+  const sendTelegramText = async (botToken: string, chatId: string, text: string) => {
+    const apiUrl = `https://api.telegram.org/bot${botToken}/sendMessage`;
+    const upstream = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: text.slice(0, 3900),
+        disable_web_page_preview: true,
+      }),
+    });
+    const data = await upstream.json().catch(() => null);
+    if (!upstream.ok || !data?.ok) {
+      throw new Error(data?.description || 'Telegram API বার্তা পাঠাতে পারেনি।');
+    }
+    return data;
+  };
+
+  app.post('/api/telegram/config', (req: Request, res: Response) => {
+    const formId = String(req.body?.formId || '').trim();
+    const enabled = Boolean(req.body?.enabled);
+    const botToken = String(req.body?.botToken || '').trim();
+    const chatId = String(req.body?.chatId || '').trim();
+
+    if (!SAFE_TOKEN_RE.test(formId)) {
+      res.status(400).json({ ok: false, error: 'অবৈধ ফর্ম আইডি।' });
+      return;
+    }
+    if (enabled || botToken) {
+      if (!TELEGRAM_TOKEN_RE.test(botToken)) {
+        res.status(400).json({ ok: false, error: 'সঠিক Telegram Bot Token দিন।' });
+        return;
+      }
+    }
+    if (enabled || chatId) {
+      if (!TELEGRAM_CHAT_ID_RE.test(chatId)) {
+        res.status(400).json({ ok: false, error: 'সঠিক Telegram Chat ID দিন।' });
+        return;
+      }
+    }
+
+    const store = readTelegramStore();
+    if (!enabled && !botToken && !chatId) {
+      delete store[formId];
+    } else {
+      store[formId] = {
+        enabled,
+        botToken,
+        chatId,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    writeTelegramStore(store);
+    res.json({ ok: true, enabled });
+  });
+
+  app.post('/api/telegram/test', async (req: Request, res: Response) => {
+    const botToken = String(req.body?.botToken || '').trim();
+    const chatId = String(req.body?.chatId || '').trim();
+    const formTitle = String(req.body?.formTitle || 'অনলাইন ফর্ম').trim().slice(0, 120);
+
+    if (!TELEGRAM_TOKEN_RE.test(botToken)) {
+      res.status(400).json({ ok: false, error: 'সঠিক Telegram Bot Token দিন।' });
+      return;
+    }
+    if (!TELEGRAM_CHAT_ID_RE.test(chatId)) {
+      res.status(400).json({ ok: false, error: 'সঠিক Telegram Chat ID দিন।' });
+      return;
+    }
+
+    try {
+      const msg = [
+        '✅ Telegram সংযোগ সফল হয়েছে!',
+        `ফর্ম: ${formTitle}`,
+        `সময়: ${formatDhakaNow()}`,
+      ].join('\n');
+      await sendTelegramText(botToken, chatId, msg);
+      res.json({ ok: true });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: err?.message || 'Telegram টেস্ট মেসেজ পাঠানো যায়নি।' });
+    }
+  });
+
+  app.post('/api/telegram/notify', async (req: Request, res: Response) => {
+    const formId = String(req.body?.formId || '').trim();
+    if (!SAFE_TOKEN_RE.test(formId)) {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+    const store = readTelegramStore();
+    const cfg = store[formId];
+    if (!cfg || !cfg.enabled || !TELEGRAM_TOKEN_RE.test(cfg.botToken) || !TELEGRAM_CHAT_ID_RE.test(cfg.chatId)) {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+
+    const formTitle = String(req.body?.formTitle || 'নতুন অর্ডার').trim().slice(0, 120);
+    const uidValue = String(req.body?.uidValue || '—').trim().slice(0, 80);
+    const displayDateTime = String(req.body?.displayDateTime || formatDhakaNow()).trim().slice(0, 64);
+    const fieldLabels = req.body?.fieldLabels && typeof req.body.fieldLabels === 'object' ? req.body.fieldLabels : {};
+    const fieldsMeta = Array.isArray(req.body?.fields) ? req.body.fields : [];
+    const rawData = req.body?.data && typeof req.body.data === 'object' ? req.body.data : {};
+
+    const lines: string[] = [
+      '🔔 নতুন ফর্ম সাবমিশন!',
+      `ফর্ম: ${formTitle}`,
+      `UID: ${uidValue}`,
+      `সময়: ${displayDateTime}`,
+      '--------------------',
+    ];
+
+    for (const [fid, val] of Object.entries(rawData)) {
+      const meta = fieldsMeta.find((f: any) => f?.id === fid);
+      const label = String(fieldLabels[fid] || meta?.label || fid).trim().slice(0, 60);
+      const lowerLabel = label.toLowerCase();
+      const isPassword =
+        meta?.type === 'password' ||
+        meta?.type === 'confirm_password' ||
+        lowerLabel.includes('পাসওয়ার্ড') ||
+        lowerLabel.includes('পাসওয়ার্ড') ||
+        lowerLabel.includes('password');
+
+      if (isPassword) {
+        lines.push(`${label}: •••••••• (অ্যাডমিন প্যানেলে দেখুন)`);
+        continue;
+      }
+      const cleanVal = sanitizeCellValue(val);
+      if (cleanVal && cleanVal !== uidValue) {
+        lines.push(`${label}: ${cleanVal.slice(0, 220)}`);
+      }
+    }
+
+    try {
+      await sendTelegramText(cfg.botToken, cfg.chatId, lines.join('\n'));
+      res.json({ ok: true, sent: true });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: err?.message || 'Telegram অ্যালার্ট পাঠানো যায়নি।' });
+    }
+  });
+
   return app;
 }
 

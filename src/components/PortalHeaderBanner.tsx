@@ -80,18 +80,14 @@ export function PortalHeaderBanner({
         }`}
       >
         <div className={`min-w-0 space-y-0.5 ${isCenter ? 'order-2' : 'flex-1'}`}>
-          <p className="text-[11px] font-medium text-white/85 truncate">
+          <p className="text-[10px] font-medium text-white/85 truncate">
             {subtitle || category || 'Fast Service Portal'}
           </p>
-          <h2
-            className={`font-bold tracking-tight text-white leading-tight ${
-              compact ? 'text-base' : 'text-lg sm:text-xl'
-            }`}
-          >
+          <h2 className="text-[10px] font-bold tracking-tight text-white leading-tight">
             {title}
           </h2>
           {description && !compact && (
-            <p className="text-[11px] text-white/80 leading-snug line-clamp-1">
+            <p className="text-[10px] text-white/80 leading-snug line-clamp-1">
               {description}
             </p>
           )}

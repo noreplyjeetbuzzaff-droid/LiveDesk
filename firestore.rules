@@ -176,6 +176,21 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidFormSecret(data, formId) {
+      return data.keys().hasAll([
+          'formId', 'telegramEnabled', 'telegramBotToken', 'telegramChatId', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'formId', 'telegramEnabled', 'telegramBotToken', 'telegramChatId', 'updatedAt'
+        ]) &&
+        data.formId == formId &&
+        isValidId(data.formId) &&
+        data.telegramEnabled is bool &&
+        data.telegramBotToken is string && data.telegramBotToken.size() <= 180 &&
+        data.telegramChatId is string && data.telegramChatId.size() <= 80 &&
+        data.updatedAt is timestamp;
+    }
+
     // ------------------------------------------------------------------
     // /admins/{adminUid}
     // ------------------------------------------------------------------
@@ -269,6 +284,18 @@ service cloud.firestore {
           'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'displayData', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(trackingId);
+    }
+
+    // ------------------------------------------------------------------
+    // /formSecrets/{formId} (Strictly admin-only Telegram credentials)
+    // ------------------------------------------------------------------
+    match /formSecrets/{formId} {
+      allow get: if isAdmin() && isValidId(formId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(formId) &&
+        isValidFormSecret(incoming(), formId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(formId);
     }
 
     // ------------------------------------------------------------------

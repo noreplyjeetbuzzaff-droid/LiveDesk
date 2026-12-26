@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Check,
   Copy,
   Eye,
+  EyeOff,
   FileSpreadsheet,
   GripVertical,
   KeyRound,
   Plus,
   RefreshCw,
   Save,
+  Send,
   Share2,
   Trash2,
 } from 'lucide-react';
@@ -25,11 +27,25 @@ import {
   DEFAULT_SPREADSHEET_URL,
   requestServerUid,
   resolveAppsScriptUrl,
+  saveTelegramConfigToServer,
   syncSheetHeaders,
+  TELEGRAM_CHAT_ID_RE,
+  TELEGRAM_TOKEN_RE,
+  testTelegramNotification,
 } from '../lib/api';
 import { getAccessToken } from '../lib/firebase';
+import {
+  fetchFormTelegramConfig,
+  saveFormTelegramConfig,
+} from '../lib/firestoreService';
 import { generateSafeSlug } from '../lib/validation';
-import type { AutoIdCategory, DynamicForm, FieldType, FormField } from '../types/form';
+import type {
+  AutoIdCategory,
+  DynamicForm,
+  FieldType,
+  FormField,
+  FormTelegramConfig,
+} from '../types/form';
 import { PortalHeaderBanner } from './PortalHeaderBanner';
 
 interface FormBuilderViewProps {
@@ -72,6 +88,47 @@ export function FormBuilderView({
   const [sampleUid, setSampleUid] = useState<string>('');
   const [testingUid, setTestingUid] = useState(false);
   const [syncingHeaders, setSyncingHeaders] = useState(false);
+  const [telegramConfig, setTelegramConfig] = useState<FormTelegramConfig>({
+    enabled: false,
+    botToken: '',
+    chatId: '',
+  });
+  const [showBotToken, setShowBotToken] = useState(false);
+  const [loadingTelegram, setLoadingTelegram] = useState(false);
+  const [savingTelegram, setSavingTelegram] = useState(false);
+  const [testingTelegram, setTestingTelegram] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (isNew || !initialForm.id) {
+      setTelegramConfig({ enabled: false, botToken: '', chatId: '' });
+      return;
+    }
+    setLoadingTelegram(true);
+    fetchFormTelegramConfig(initialForm.id)
+      .then((cfg) => {
+        if (!active) return;
+        setTelegramConfig(cfg);
+        if (
+          cfg.enabled &&
+          TELEGRAM_TOKEN_RE.test(cfg.botToken.trim()) &&
+          TELEGRAM_CHAT_ID_RE.test(cfg.chatId.trim())
+        ) {
+          saveTelegramConfigToServer({
+            formId: initialForm.id,
+            enabled: cfg.enabled,
+            botToken: cfg.botToken.trim(),
+            chatId: cfg.chatId.trim(),
+          }).catch(() => {});
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingTelegram(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialForm.id, isNew]);
 
   const selectedField = form.fields.find((f) => f.id === selectedFieldId) || null;
   const autoIdFields = form.fields.filter((f) => f.type === 'auto_id');
@@ -233,6 +290,70 @@ export function FormBuilderView({
     }
   };
 
+  const persistTelegramSettings = async (targetFormId: string, silent = false): Promise<boolean> => {
+    const clean: FormTelegramConfig = {
+      enabled: Boolean(telegramConfig.enabled),
+      botToken: telegramConfig.botToken.trim(),
+      chatId: telegramConfig.chatId.trim(),
+    };
+
+    if (clean.enabled) {
+      if (!TELEGRAM_TOKEN_RE.test(clean.botToken)) {
+        if (!silent) onNotify('সঠিক Telegram Bot Token লিখুন।', 'error');
+        return false;
+      }
+      if (!TELEGRAM_CHAT_ID_RE.test(clean.chatId)) {
+        if (!silent) onNotify('সঠিক Telegram Chat ID লিখুন।', 'error');
+        return false;
+      }
+    }
+
+    await saveFormTelegramConfig(targetFormId, clean);
+    await saveTelegramConfigToServer({
+      formId: targetFormId,
+      enabled: clean.enabled,
+      botToken: clean.botToken,
+      chatId: clean.chatId,
+    });
+    return true;
+  };
+
+  const handleSaveTelegramClick = async () => {
+    if (!form.id) {
+      onNotify('প্রথমে ফর্মটি সংরক্ষণ করুন।', 'error');
+      return;
+    }
+    setSavingTelegram(true);
+    try {
+      const ok = await persistTelegramSettings(form.id, false);
+      if (ok) {
+        onNotify('Telegram সেটিংস নিরাপদভাবে সংরক্ষিত হয়েছে।', 'success');
+      }
+    } catch (err: any) {
+      onNotify(err?.message || 'Telegram সেটিংস সংরক্ষণ করা যায়নি।', 'error');
+    } finally {
+      setSavingTelegram(false);
+    }
+  };
+
+  const handleTestTelegramClick = async () => {
+    setTestingTelegram(true);
+    try {
+      const res = await testTelegramNotification({
+        botToken: telegramConfig.botToken,
+        chatId: telegramConfig.chatId,
+        formTitle: form.title.trim() || form.name.trim() || 'ফর্ম',
+      });
+      if (res.ok) {
+        onNotify('Telegram-এ টেস্ট মেসেজ সফলভাবে পাঠানো হয়েছে!', 'success');
+      } else {
+        onNotify(res.error || 'টেস্ট মেসেজ পাঠানো যায়নি।', 'error');
+      }
+    } finally {
+      setTestingTelegram(false);
+    }
+  };
+
   const handleSaveClick = async () => {
     const cleanName = form.name.trim();
     if (!cleanName) {
@@ -244,6 +365,18 @@ export function FormBuilderView({
       onNotify('ফর্মের ইউনিক URL কোডে কমপক্ষে ২টি ইংরেজি অক্ষর বা সংখ্যা দিন (যেমন: order1)।', 'error');
       return;
     }
+    if (telegramConfig.enabled) {
+      if (!TELEGRAM_TOKEN_RE.test(telegramConfig.botToken.trim())) {
+        setInspectorTab('uid');
+        onNotify('Telegram চালু রাখতে সঠিক Bot Token দিন।', 'error');
+        return;
+      }
+      if (!TELEGRAM_CHAT_ID_RE.test(telegramConfig.chatId.trim())) {
+        setInspectorTab('uid');
+        onNotify('Telegram চালু রাখতে সঠিক Chat ID দিন।', 'error');
+        return;
+      }
+    }
     await onSave(
       {
         ...form,
@@ -253,6 +386,17 @@ export function FormBuilderView({
       },
       isNew,
     );
+    if (
+      telegramConfig.enabled ||
+      telegramConfig.botToken.trim() ||
+      telegramConfig.chatId.trim()
+    ) {
+      try {
+        await persistTelegramSettings(form.id, true);
+      } catch (err) {
+        console.warn('Telegram secret save skipped:', err);
+      }
+    }
   };
 
   const handlePaletteGroup = (category: 'basic' | 'choice' | 'media' | 'smart', title: string) => {
@@ -451,14 +595,14 @@ export function FormBuilderView({
                       />
                     )}
                     <p
-                      className={`text-xs font-medium ${
+                      className={`text-[10px] font-medium ${
                         solidBg ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {form.design.bannerSubtitle || form.category || 'অনলাইন ফর্ম'}
                     </p>
                     <h2
-                      className={`text-xl font-bold ${
+                      className={`text-[10px] font-bold ${
                         solidBg ? 'text-white' : 'text-slate-900 dark:text-white'
                       }`}
                     >
@@ -466,7 +610,7 @@ export function FormBuilderView({
                     </h2>
                     {form.description && (
                       <p
-                        className={`text-sm leading-relaxed ${
+                        className={`text-[10px] leading-relaxed ${
                           solidBg ? 'text-white/90' : 'text-slate-600 dark:text-slate-400'
                         }`}
                       >
@@ -486,7 +630,7 @@ export function FormBuilderView({
                       key={field.id}
                       className={field.design?.width === 'full' ? 'md:col-span-2' : ''}
                     >
-                      <label className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5">
+                      <label className="block text-[10px] font-medium text-slate-800 dark:text-slate-200 mb-1">
                         {field.label}
                         {field.required && <span className="text-red-500 ml-1">*</span>}
                       </label>
@@ -495,12 +639,12 @@ export function FormBuilderView({
                           disabled
                           rows={3}
                           placeholder={field.placeholder}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
+                          className="w-full px-3 py-2 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
                         />
                       ) : field.type === 'dropdown' ? (
                         <select
                           disabled
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
+                          className="w-full px-3 py-2 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
                         >
                           <option>{field.placeholder || 'নির্বাচন করুন'}</option>
                           {(field.options || []).map((opt) => (
@@ -510,7 +654,7 @@ export function FormBuilderView({
                       ) : field.type === 'radio' ? (
                         <div className="space-y-1.5 pt-1">
                           {(field.options || ['অপশন ১']).map((opt) => (
-                            <label key={opt} className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                            <label key={opt} className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-slate-300">
                               <input type="radio" disabled name={field.id} />
                               {opt}
                             </label>
@@ -520,24 +664,24 @@ export function FormBuilderView({
                         <div className="space-y-1.5 pt-1">
                           {field.options && field.options.length > 0 ? (
                             field.options.map((opt) => (
-                              <label key={opt} className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                              <label key={opt} className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-slate-300">
                                 <input type="checkbox" disabled />
                                 {opt}
                               </label>
                             ))
                           ) : (
-                            <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                            <label className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-slate-300">
                               <input type="checkbox" disabled />
                               {field.label}
                             </label>
                           )}
                         </div>
                       ) : field.type === 'auto_id' ? (
-                        <div className="px-3 py-2 text-sm font-mono rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-300">
+                        <div className="px-3 py-2 text-[10px] font-mono rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-300">
                           {sampleUid || `${field.autoIdPrefix || 'ORD'}-2026-XXXXXX`}
                         </div>
                       ) : field.type === 'file' || field.type === 'image' ? (
-                        <div className="px-4 py-5 text-center text-xs text-slate-500 dark:text-slate-400 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40">
+                        <div className="px-4 py-5 text-center text-[10px] text-slate-500 dark:text-slate-400 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40">
                           {field.type === 'image' ? 'ছবি আপলোড করুন (JPG, PNG)' : 'ফাইল আপলোড করুন (PDF, DOC)'}
                         </div>
                       ) : (
@@ -553,11 +697,11 @@ export function FormBuilderView({
                               : field.type
                           }
                           placeholder={field.placeholder}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
+                          className="w-full px-3 py-2 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
                         />
                       )}
                       {field.design?.helpText && (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
                           {field.design.helpText}
                         </p>
                       )}
@@ -568,7 +712,7 @@ export function FormBuilderView({
                   type="button"
                   disabled
                   style={{ backgroundColor: form.design.primaryColor || '#0F766E' }}
-                  className="w-full py-2.5 rounded-lg text-white text-sm font-semibold opacity-95"
+                  className="w-full py-2.5 rounded-lg text-white text-[10px] font-semibold opacity-95"
                 >
                   {form.design.buttonLabel || 'জমা দিন'}
                 </button>
@@ -693,7 +837,7 @@ export function FormBuilderView({
               [
                 { id: 'field', label: 'ফিল্ড' },
                 { id: 'design', label: 'ডিজাইন' },
-                { id: 'uid', label: 'UID/শিট' },
+                { id: 'uid', label: 'UID/TG' },
               ] as const
             ).map((t) => (
               <button
@@ -1409,6 +1553,105 @@ export function FormBuilderView({
                       ফর্মটি সংরক্ষণ করার পর বাম মেনুর <strong>Google Sheets</strong> পাতা থেকে আলাদা Sheet বা Worksheet যুক্ত করতে পারবেন।
                     </p>
                   )}
+                </div>
+
+                {/* Per-Form Telegram Bot Notification Setup */}
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Send className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                      Telegram নোটিফিকেশন সেটআপ
+                    </h4>
+                    {loadingTelegram && (
+                      <span className="text-[10px] text-slate-400">লোড হচ্ছে...</span>
+                    )}
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-xs text-slate-700 dark:text-slate-300">
+                      Telegram অ্যালার্ট চালু করুন
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={telegramConfig.enabled}
+                      onChange={(e) =>
+                        setTelegramConfig((prev) => ({ ...prev, enabled: e.target.checked }))
+                      }
+                      className="w-4 h-4 accent-sky-600"
+                    />
+                  </label>
+
+                  <div>
+                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
+                      Telegram Bot Token
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showBotToken ? 'text' : 'password'}
+                        value={telegramConfig.botToken}
+                        onChange={(e) =>
+                          setTelegramConfig((prev) => ({ ...prev, botToken: e.target.value }))
+                        }
+                        placeholder="123456789:AAH..."
+                        autoComplete="off"
+                        className="w-full pl-2.5 pr-9 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowBotToken((v) => !v)}
+                        aria-label={showBotToken ? 'টোকেন লুকান' : 'টোকেন দেখুন'}
+                        className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 absolute right-1.5 top-1/2 -translate-y-1/2"
+                      >
+                        {showBotToken ? (
+                          <Eye className="w-3.5 h-3.5" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
+                      Telegram Chat ID
+                    </label>
+                    <input
+                      type="text"
+                      value={telegramConfig.chatId}
+                      onChange={(e) =>
+                        setTelegramConfig((prev) => ({ ...prev, chatId: e.target.value }))
+                      }
+                      placeholder="-1001234567890 বা 123456789"
+                      autoComplete="off"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    @BotFather থেকে Bot Token ও @userinfobot থেকে Chat ID নিন। টোকেনটি কেবল অ্যাডমিনের জন্য নিরাপদভাবে সংরক্ষিত থাকে এবং ইউজারদের কাছে কখনো দেখানো হয় না। পাসওয়ার্ড ফিল্ড অ্যালার্টে গোপন থাকবে।
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleTestTelegramClick}
+                      disabled={testingTelegram || !telegramConfig.botToken.trim() || !telegramConfig.chatId.trim()}
+                      className="inline-flex items-center justify-center gap-1 py-2 px-2 rounded-lg border border-sky-600 text-sky-700 dark:text-sky-400 text-[11px] font-medium hover:bg-sky-50 dark:hover:bg-sky-950/30 transition-colors disabled:opacity-50"
+                    >
+                      <Send className="w-3 h-3 shrink-0" />
+                      {testingTelegram ? 'পাঠানো হচ্ছে...' : 'টেস্ট মেসেজ পাঠান'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveTelegramClick}
+                      disabled={savingTelegram || isNew}
+                      title={isNew ? 'আগে ফর্মটি সংরক্ষণ করুন' : 'Telegram সেটিংস সংরক্ষণ করুন'}
+                      className="inline-flex items-center justify-center gap-1 py-2 px-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                    >
+                      <Save className="w-3 h-3 shrink-0" />
+                      {savingTelegram ? 'সংরক্ষণ হচ্ছে...' : 'Telegram সংরক্ষণ'}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

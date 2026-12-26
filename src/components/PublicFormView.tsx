@@ -28,6 +28,7 @@ import type { User } from 'firebase/auth';
 import {
   callAppsScript,
   requestServerUid,
+  triggerTelegramOrderAlert,
   validateSubmissionOnServer,
 } from '../lib/api';
 import {
@@ -291,29 +292,41 @@ export function PublicFormView({
 
       setSubmitStage('syncing');
       const sheetTitle = (form.sheetConfig?.sheetTitle || form.name || 'Orders').slice(0, 80);
+      const fieldLabels = form.fields.reduce<Record<string, string>>((acc, f) => {
+        acc[f.id] = f.label;
+        return acc;
+      }, {});
       await Promise.race([
-        callAppsScript(
-          {
-            action: 'submit',
-            sheetTitle,
-            formTitle: form.title,
-            fields: form.fields,
-            submission: {
-              id: saved.id,
-              uidValue: finalUidValue || saved.id,
-              displayDateTime: serverCheck.displayDateTime,
-              status: 'pending',
-              data: serverCheck.sanitizedData,
-              fieldLabels: form.fields.reduce<Record<string, string>>((acc, f) => {
-                acc[f.id] = f.label;
-                return acc;
-              }, {}),
+        Promise.allSettled([
+          callAppsScript(
+            {
+              action: 'submit',
+              sheetTitle,
+              formTitle: form.title,
+              fields: form.fields,
+              submission: {
+                id: saved.id,
+                uidValue: finalUidValue || saved.id,
+                displayDateTime: serverCheck.displayDateTime,
+                status: 'pending',
+                data: serverCheck.sanitizedData,
+                fieldLabels,
+              },
             },
-          },
-          form.sheetConfig?.appsScriptUrl,
-        ).catch((err) => {
-          console.warn('Apps Script auto-sync skipped:', err);
-        }),
+            form.sheetConfig?.appsScriptUrl,
+          ).catch((err) => {
+            console.warn('Apps Script auto-sync skipped:', err);
+          }),
+          triggerTelegramOrderAlert({
+            formId: form.id,
+            formTitle: form.title,
+            uidValue: finalUidValue || saved.id,
+            displayDateTime: serverCheck.displayDateTime,
+            data: serverCheck.sanitizedData,
+            fieldLabels,
+            fields: form.fields.map((f) => ({ id: f.id, label: f.label, type: f.type })),
+          }),
+        ]),
         new Promise((resolve) => window.setTimeout(resolve, 4500)),
       ]);
 
@@ -381,8 +394,8 @@ export function PublicFormView({
     : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 border-slate-200 dark:border-slate-700 focus:border-blue-600 focus:ring-blue-600/20';
 
   const labelClass = isPortal
-    ? 'block text-[11px] sm:text-xs font-medium text-slate-200 mb-0.5 leading-tight'
-    : 'block text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 mb-0.5 leading-tight';
+    ? 'block text-[10px] font-medium text-slate-200 mb-0.5 leading-tight'
+    : 'block text-[10px] font-medium text-slate-800 dark:text-slate-200 mb-0.5 leading-tight';
 
   const iconTintClass = isPortal ? 'text-slate-400' : 'text-slate-400 dark:text-slate-500';
 
@@ -412,7 +425,7 @@ export function PublicFormView({
             <button
               type="button"
               onClick={onToggleTheme}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
               {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
               {darkMode ? 'লাইট' : 'ডার্ক'}
@@ -440,10 +453,10 @@ export function PublicFormView({
                 <Lock className="w-6 h-6" />
               </div>
               <div className="space-y-1.5">
-                <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+                <h1 className="text-[10px] font-bold text-slate-900 dark:text-white">
                   এই ফর্মটি প্রাইভেট
                 </h1>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">
                   ফর্মটি পূরণ করার জন্য অনুগ্রহ করে আপনার Google অ্যাকাউন্ট দিয়ে লগইন করুন।
                 </p>
               </div>
@@ -455,10 +468,10 @@ export function PublicFormView({
                 <Upgrading3DScene darkMode={darkMode} />
               </div>
               <div className="space-y-1.5 max-w-md">
-                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                <h1 className="text-[10px] font-bold text-slate-900 dark:text-white">
                   System Upgrading
                 </h1>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
+                <p className="text-[10px] text-slate-600 dark:text-slate-400">
                   {reason === 'inactive'
                     ? 'ফর্মটি সাময়িকভাবে আপগ্রেডের জন্য বন্ধ আছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
                     : 'সিস্টেম আপগ্রেড চলছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'}
@@ -493,7 +506,7 @@ export function PublicFormView({
                   <CheckCircle2 className="w-9 h-9" />
                 </div>
                 <div className="space-y-1.5">
-                  <h1 className={`text-2xl font-bold ${isPortal ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                  <h1 className={`text-[10px] font-bold ${isPortal ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
                     Submit Successful
                   </h1>
                   <p className={`text-[10px] max-w-md mx-auto leading-relaxed ${isPortal ? 'text-slate-300' : 'text-slate-600 dark:text-slate-400'}`}>
@@ -508,11 +521,11 @@ export function PublicFormView({
                       : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  <p className={`text-xs ${isPortal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                  <p className={`text-[10px] ${isPortal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
                     আপনার ইউনিক আইডি / অর্ডার নম্বর
                   </p>
                   <div className="flex items-center justify-center gap-2">
-                    <span className={`text-lg font-mono font-semibold ${isPortal ? 'text-emerald-400' : 'text-teal-700 dark:text-teal-300'}`}>
+                    <span className={`text-[10px] font-mono font-semibold ${isPortal ? 'text-emerald-400' : 'text-teal-700 dark:text-teal-300'}`}>
                       {submittedReceipt.uidValue}
                     </span>
                     <button
@@ -532,7 +545,7 @@ export function PublicFormView({
                       )}
                     </button>
                   </div>
-                  <p className={`text-xs tabular-nums pt-1 ${isPortal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                  <p className={`text-[10px] tabular-nums pt-1 ${isPortal ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>
                     সময়: {submittedReceipt.dateTime}
                   </p>
                 </div>
@@ -540,7 +553,7 @@ export function PublicFormView({
                 <button
                   type="button"
                   onClick={handleResetForAnother}
-                  className={`px-5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+                  className={`px-5 py-2.5 rounded-xl border text-[10px] font-medium transition-colors ${
                     isPortal
                       ? 'border-slate-600 text-slate-200 hover:bg-slate-800'
                       : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -603,14 +616,14 @@ export function PublicFormView({
                           className={`h-14 w-auto object-contain rounded-lg ${isCenter ? 'mx-auto' : ''}`}
                         />
                       )}
-                      <p className={`text-xs font-medium ${solidBg ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'}`}>
+                      <p className={`text-[10px] font-medium ${solidBg ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'}`}>
                         {form.design.bannerSubtitle || form.category || 'অনলাইন ফর্ম'}
                       </p>
-                      <h1 className={`text-xl sm:text-2xl font-bold leading-tight ${solidBg ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                      <h1 className={`text-[10px] font-bold leading-tight ${solidBg ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
                         {form.title}
                       </h1>
                       {form.description && (
-                        <p className={`text-xs sm:text-sm leading-relaxed pt-0.5 ${solidBg ? 'text-white/90' : 'text-slate-600 dark:text-slate-400'}`}>
+                        <p className={`text-[10px] leading-relaxed pt-0.5 ${solidBg ? 'text-white/90' : 'text-slate-600 dark:text-slate-400'}`}>
                           {form.description}
                         </p>
                       )}
@@ -625,7 +638,7 @@ export function PublicFormView({
               {/* Compact Form Body */}
               <div className="p-3 sm:p-5 space-y-2.5 sm:space-y-3">
                 {globalError && (
-                  <div className="px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-[11px] sm:text-xs text-rose-200">
+                  <div className="px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-[10px] text-rose-200">
                     {globalError}
                   </div>
                 )}
@@ -660,7 +673,7 @@ export function PublicFormView({
                                 readOnly
                                 value={typeof val === 'string' ? val : ''}
                                 placeholder={uidLoading[field.id] ? 'তৈরি হচ্ছে...' : 'সার্ভার থেকে তৈরি হবে'}
-                                className={`w-full h-9 sm:h-10 pl-8 pr-2.5 text-xs sm:text-sm font-mono font-semibold rounded-lg border focus:outline-none ${
+                                className={`w-full h-9 sm:h-10 pl-8 pr-2.5 text-[10px] font-mono font-semibold rounded-lg border focus:outline-none ${
                                   isPortal
                                     ? 'bg-[#1B273A] border-slate-700/80 text-emerald-400 placeholder:text-slate-400'
                                     : 'bg-teal-50/50 dark:bg-teal-950/30 border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-200'
@@ -709,7 +722,7 @@ export function PublicFormView({
                                 value={typeof val === 'string' ? val : ''}
                                 onChange={(e) => setFieldValue(field.id, e.target.value)}
                                 placeholder={field.placeholder || 'উপরের আইডিটি পুনরায় লিখুন'}
-                                className={`w-full h-9 sm:h-10 pl-8 pr-3 text-xs sm:text-sm font-mono rounded-lg border focus:outline-none focus:ring-2 ${
+                                className={`w-full h-9 sm:h-10 pl-8 pr-3 text-[10px] font-mono rounded-lg border focus:outline-none focus:ring-2 ${
                                   err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
                                 }`}
                               />
@@ -748,7 +761,7 @@ export function PublicFormView({
                                     : 'কমপক্ষে ৬ অক্ষর')
                                 }
                                 autoComplete="new-password"
-                                className={`w-full h-9 sm:h-10 pl-8 pr-10 text-[13px] sm:text-sm rounded-lg border focus:outline-none focus:ring-2 ${
+                                className={`w-full h-9 sm:h-10 pl-8 pr-10 text-[10px] rounded-lg border focus:outline-none focus:ring-2 ${
                                   err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
                                 }`}
                               />
@@ -793,7 +806,7 @@ export function PublicFormView({
                               value={typeof val === 'string' ? val : ''}
                               onChange={(e) => setFieldValue(field.id, e.target.value)}
                               placeholder={field.placeholder}
-                              className={`w-full pl-8 pr-3 py-1.5 text-[13px] sm:text-sm rounded-lg border focus:outline-none focus:ring-2 ${
+                              className={`w-full pl-8 pr-3 py-1.5 text-[10px] rounded-lg border focus:outline-none focus:ring-2 ${
                                 err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
                               }`}
                             />
@@ -805,7 +818,7 @@ export function PublicFormView({
                               id={field.id}
                               value={typeof val === 'string' ? val : ''}
                               onChange={(e) => setFieldValue(field.id, e.target.value)}
-                              className={`w-full h-9 sm:h-10 pl-8 pr-3 text-[13px] sm:text-sm rounded-lg border focus:outline-none focus:ring-2 ${
+                              className={`w-full h-9 sm:h-10 pl-8 pr-3 text-[10px] rounded-lg border focus:outline-none focus:ring-2 ${
                                 err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
                               }`}
                             >
@@ -822,7 +835,7 @@ export function PublicFormView({
                             {(field.options || []).map((opt) => (
                               <label
                                 key={opt}
-                                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer text-xs transition-colors ${
+                                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer text-[10px] transition-colors ${
                                   val === opt
                                     ? isPortal
                                       ? 'border-blue-500 bg-blue-500/15 text-white'
@@ -852,7 +865,7 @@ export function PublicFormView({
                                 return (
                                   <label
                                     key={opt}
-                                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer text-xs transition-colors ${
+                                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer text-[10px] transition-colors ${
                                       checked
                                         ? isPortal
                                           ? 'border-blue-500 bg-blue-500/15 text-white'
@@ -893,7 +906,7 @@ export function PublicFormView({
                                 onChange={(e) => setFieldValue(field.id, e.target.checked)}
                                 className="mt-0.5 w-3.5 h-3.5 accent-blue-500 shrink-0"
                               />
-                              <span className="text-xs leading-snug">
+                              <span className="text-[10px] leading-snug">
                                 {field.label}
                                 {field.required && <span className="text-rose-400 ml-1">*</span>}
                               </span>
@@ -916,7 +929,7 @@ export function PublicFormView({
                               ) : (
                                 <Upload className="w-4 h-4 text-slate-400" />
                               )}
-                              <span className={`text-xs font-medium text-center ${isPortal ? 'text-slate-200' : 'text-slate-700 dark:text-slate-200'}`}>
+                              <span className={`text-[10px] font-medium text-center ${isPortal ? 'text-slate-200' : 'text-slate-700 dark:text-slate-200'}`}>
                                 {field.type === 'image'
                                   ? 'ছবি নির্বাচন করতে ট্যাপ করুন'
                                   : 'ফাইল নির্বাচন করতে ট্যাপ করুন'}
@@ -951,7 +964,7 @@ export function PublicFormView({
                                     <FileText className="w-4 h-4 text-blue-400 shrink-0" />
                                   )}
                                   <div className="min-w-0">
-                                    <p className={`text-[11px] font-medium truncate ${isPortal ? 'text-white' : 'text-slate-800 dark:text-slate-100'}`}>
+                                    <p className={`text-[10px] font-medium truncate ${isPortal ? 'text-white' : 'text-slate-800 dark:text-slate-100'}`}>
                                       {val.name}
                                     </p>
                                     <p className="text-[10px] text-slate-400 tabular-nums">
@@ -996,7 +1009,7 @@ export function PublicFormView({
                               value={typeof val === 'string' || typeof val === 'number' ? val : ''}
                               onChange={(e) => setFieldValue(field.id, e.target.value)}
                               placeholder={field.placeholder}
-                              className={`w-full h-9 sm:h-10 pl-8 pr-3 text-[13px] sm:text-sm rounded-lg border focus:outline-none focus:ring-2 ${
+                              className={`w-full h-9 sm:h-10 pl-8 pr-3 text-[10px] rounded-lg border focus:outline-none focus:ring-2 ${
                                 err ? 'border-rose-500 focus:ring-rose-500/20' : inputBaseClass
                               }`}
                             />
@@ -1023,7 +1036,7 @@ export function PublicFormView({
                     type="submit"
                     disabled={submitting}
                     style={{ backgroundColor: accent }}
-                    className="w-full h-10 sm:h-11 px-5 rounded-lg text-white text-sm font-semibold shadow-lg transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-2"
+                    className="w-full h-10 sm:h-11 px-5 rounded-lg text-white text-[10px] font-semibold shadow-lg transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-2"
                   >
                     <ShieldCheck className="w-4 h-4 shrink-0" />
                     {submitting ? 'অর্ডার যাচাই হচ্ছে...' : form.design.buttonLabel || 'জমা দিন'}
