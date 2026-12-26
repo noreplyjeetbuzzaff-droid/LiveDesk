@@ -211,7 +211,7 @@ export interface FormTemplate {
   category: string;
   description: string;
   primaryColor: string;
-  headerStyle?: 'portal' | 'bar' | 'solid' | 'soft';
+  headerStyle?: 'portal' | 'bar' | 'solid' | 'soft' | 'chat';
   buttonLabel: string;
   bannerSubtitle: string;
   successMessage: string;
@@ -1014,6 +1014,68 @@ export const FORM_TEMPLATES: FormTemplate[] = [
         label: 'পেমেন্ট স্ক্রিনশট আপলোড',
         required: true,
         design: { width: 'full', helpText: 'পরিষ্কার স্ক্রিনশট আপলোড করুন' },
+      },
+    ],
+  },
+  {
+    id: 'customer-care-chat',
+    name: 'কাস্টমার কেয়ার চ্যাট ফর্ম',
+    category: 'সাপোর্ট ও সেবা',
+    description: 'LiveDesk স্টাইল ইন্টারঅ্যাক্টিভ চ্যাট উইজেট—ওয়েলকাম স্ক্রিন, প্রি-চ্যাট মেসেজ, কুইক মেনু বাটন, স্ক্রিনশট আপলোড ও সরাসরি Telegram অ্যালার্টসহ।',
+    primaryColor: '#6366F1',
+    headerStyle: 'chat',
+    buttonLabel: 'Start Conversation',
+    bannerSubtitle: 'দ্রুত ও নিরাপদ অনলাইন কাস্টমার সার্ভিস!',
+    successMessage: 'আপনার বার্তা গ্রহণ করা হয়েছে। আমাদের সাপোর্ট টিম দ্রুত যোগাযোগ করবে।',
+    uidConfig: {
+      enabled: true,
+      idType: 'application_id',
+      prefix: 'CHAT',
+      formatPattern: '{PREFIX}-{YYYY}-{RAND6}',
+      randomLength: 6,
+    },
+    fields: [
+      {
+        id: 'fld_chat_uid',
+        type: 'auto_id',
+        label: 'সাপোর্ট টিকিট ID',
+        required: true,
+        autoIdCategory: 'application_id',
+        autoIdPrefix: 'CHAT',
+        autoIdFormat: '{PREFIX}-{YYYY}-{RAND6}',
+        autoIdLength: 6,
+        design: { width: 'full' },
+      },
+      {
+        id: 'fld_chat_topic',
+        type: 'text',
+        label: 'সমস্যার বিষয় / মেনু',
+        placeholder: 'নির্বাচিত বিষয়',
+        required: false,
+        design: { width: 'full' },
+      },
+      {
+        id: 'fld_chat_message',
+        type: 'textarea',
+        label: 'গ্রাহকের বার্তা ও কথোপকথন',
+        placeholder: 'এখানে আপনার সমস্যা লিখুন',
+        required: true,
+        design: { width: 'full' },
+      },
+      {
+        id: 'fld_chat_contact',
+        type: 'text',
+        label: 'মোবাইল / গেম অ্যাকাউন্ট ID',
+        placeholder: '017XXXXXXXX বা অ্যাকাউন্ট ID',
+        required: false,
+        design: { width: 'full' },
+      },
+      {
+        id: 'fld_chat_shot',
+        type: 'image',
+        label: 'স্ক্রিনশট / সংযুক্ত ছবি',
+        required: false,
+        design: { width: 'full' },
       },
     ],
   },

@@ -70,7 +70,7 @@ export interface FormDesign {
   bannerSubtitle: string;
   successMessage: string;
   showProgressBar: boolean;
-  headerStyle?: 'portal' | 'bar' | 'solid' | 'soft';
+  headerStyle?: 'portal' | 'bar' | 'solid' | 'soft' | 'chat';
   headerAlign?: 'left' | 'center';
   headerLogoUrl?: string;
 }

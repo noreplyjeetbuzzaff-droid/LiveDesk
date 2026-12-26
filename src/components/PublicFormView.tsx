@@ -30,6 +30,7 @@ import type {
   FormField,
   SubmissionFieldValue,
 } from '../types/form';
+import { CustomerCareChatView } from './CustomerCareChatView';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { OrderSearchCard } from './OrderSearchCard';
 import { PortalHeaderBanner } from './PortalHeaderBanner';
@@ -442,6 +443,8 @@ export function PublicFormView({
                 </p>
               </div>
             </div>
+          ) : form.design?.headerStyle === 'chat' ? (
+            <CustomerCareChatView form={form} currentUser={currentUser} />
           ) : submittedReceipt ? (
             <div className="w-full flex-1 flex flex-col bg-white">
               <PortalHeaderBanner

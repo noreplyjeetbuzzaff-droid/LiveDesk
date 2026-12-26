@@ -118,7 +118,8 @@ function buildSafeFormPayload(form: DynamicForm, isNew: boolean) {
       headerStyle:
         form.design?.headerStyle === 'portal' ||
         form.design?.headerStyle === 'solid' ||
-        form.design?.headerStyle === 'soft'
+        form.design?.headerStyle === 'soft' ||
+        form.design?.headerStyle === 'chat'
           ? form.design.headerStyle
           : 'bar',
       headerAlign: form.design?.headerAlign === 'center' ? 'center' : 'left',

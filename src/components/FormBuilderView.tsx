@@ -1295,7 +1295,7 @@ export function FormBuilderView({
                           ...prev,
                           design: {
                             ...prev.design,
-                            headerStyle: e.target.value as 'portal' | 'bar' | 'solid' | 'soft',
+                            headerStyle: e.target.value as 'portal' | 'bar' | 'solid' | 'soft' | 'chat',
                           },
                         }))
                       }
@@ -1305,6 +1305,7 @@ export function FormBuilderView({
                       <option value="bar">সাদা হেডার + কালার বার</option>
                       <option value="solid">রঙিন ব্যানার হেডার</option>
                       <option value="soft">হালকা টিন্ট হেডার</option>
+                      <option value="chat">কাস্টমার কেয়ার চ্যাট উইজেট (LiveDesk স্টাইল)</option>
                     </select>
                   </div>
                   <div>

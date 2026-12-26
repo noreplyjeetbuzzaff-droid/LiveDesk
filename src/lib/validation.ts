@@ -228,3 +228,34 @@ export function getStatusLabelBn(status: string): string {
       return 'অপেক্ষমাণ';
   }
 }
+
+export function compressImageToDataUrl(
+  file: File,
+  maxDim = 640,
+  quality = 0.65,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(undefined);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        resolve(dataUrl.length <= 155000 ? dataUrl : undefined);
+      };
+      img.onerror = () => resolve(undefined);
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(file);
+  });
+}
