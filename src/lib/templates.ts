@@ -920,7 +920,7 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     headerStyle: 'portal',
     buttonLabel: 'অর্ডার ও পেমেন্ট কনফার্ম করুন',
     bannerSubtitle: 'অর্ডার নিশ্চিত করতে আপনার ভেরিফিকেশন পিন ও পেমেন্ট তথ্য দিন',
-    successMessage: 'ধন্যবাদ! আপনার অর্ডার ও পেমেন্ট তথ্য কনফার্মেশনের জন্য সফলভাবে গ্রহণ করা হয়েছে।',
+    successMessage: 'তথ্য যাচাই চলছে, অনুগ্রহ করে অপেক্ষা করুন।',
     uidConfig: {
       enabled: true,
       idType: 'order_id',

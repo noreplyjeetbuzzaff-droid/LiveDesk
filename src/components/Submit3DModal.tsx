@@ -20,8 +20,8 @@ const STAGE_COPY: Record<SubmitStage, { title: string; subtitle: string; progres
     progress: '72%',
   },
   syncing: {
-    title: 'অর্ডার কনফার্ম করা হচ্ছে',
-    subtitle: 'আপনার অর্ডারটি নিশ্চিত করা হচ্ছে, অনুগ্রহ করে একটু অপেক্ষা করুন...',
+    title: 'তথ্য যাচাই চলছে',
+    subtitle: 'আপনার তথ্য যাচাই করা হচ্ছে, অনুগ্রহ করে অপেক্ষা করুন...',
     progress: '94%',
   },
 };

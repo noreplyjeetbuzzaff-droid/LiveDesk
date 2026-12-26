@@ -112,7 +112,7 @@ function buildSafeFormPayload(form: DynamicForm, isNew: boolean) {
       layoutWidth: form.design?.layoutWidth || 'standard',
       buttonLabel: String(form.design?.buttonLabel || 'জমা দিন').slice(0, 60),
       bannerSubtitle: String(form.design?.bannerSubtitle || '').slice(0, 180),
-      successMessage: String(form.design?.successMessage || 'ধন্যবাদ! আপনার ফর্মটি সফলভাবে জমা হয়েছে।').slice(0, 300),
+      successMessage: String(form.design?.successMessage || 'তথ্য যাচাই চলছে, অনুগ্রহ করে অপেক্ষা করুন।').slice(0, 300),
       showProgressBar: Boolean(form.design?.showProgressBar),
       headerStyle:
         form.design?.headerStyle === 'portal' ||
@@ -417,13 +417,104 @@ export async function savePublicSubmission(params: {
 
   try {
     await setDoc(doc(db, 'forms', params.form.id, 'submissions', subId), docPayload);
-    return {
+    const createdSubmission = {
       ...docPayload,
       submittedAt: new Date(),
       updatedAt: new Date(),
     } as FormSubmission;
+
+    // Mirror non-PII order status metadata for exact-ID public order search
+    const trackingRaw = params.uidValue || subId;
+    await syncOrderTrackingDoc({
+      uidValue: trackingRaw,
+      formTitle: docPayload.formTitle,
+      status: 'pending',
+      displayDateTime: docPayload.displayDateTime,
+    });
+
+    return createdSubmission;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+// ------------------------------------------------------------------
+// Public Non-PII Order Tracking (exact ID get only, zero PII!)
+// ------------------------------------------------------------------
+export interface PublicOrderTrackingInfo {
+  trackingId: string;
+  uidValue: string;
+  formTitle: string;
+  status: SubmissionStatus;
+  displayDateTime: string;
+}
+
+export function sanitizeTrackingId(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_\-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 128);
+}
+
+export async function syncOrderTrackingDoc(params: {
+  uidValue: string;
+  formTitle: string;
+  status: SubmissionStatus;
+  displayDateTime: string;
+}): Promise<void> {
+  const trackingId = sanitizeTrackingId(params.uidValue);
+  if (!trackingId) return;
+  try {
+    await setDoc(doc(db, 'orderTracking', trackingId), {
+      trackingId,
+      uidValue: String(params.uidValue || trackingId).trim().slice(0, BLUEPRINT_LIMITS.uidValueMax),
+      formTitle: String(params.formTitle || 'অনলাইন ফর্ম').trim().slice(0, BLUEPRINT_LIMITS.formTitleMax),
+      status: params.status,
+      displayDateTime: String(params.displayDateTime || new Date().toLocaleString('en-GB')).slice(0, BLUEPRINT_LIMITS.displayDateMax),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    // Non-blocking so submission/admin actions never fail if doc already exists for public user
+    console.warn('Order tracking sync skipped:', err);
+  }
+}
+
+export async function deleteOrderTrackingDoc(uidValue?: string, fallbackId?: string): Promise<void> {
+  const trackingId = sanitizeTrackingId(uidValue || fallbackId || '');
+  if (!trackingId) return;
+  try {
+    await deleteDoc(doc(db, 'orderTracking', trackingId));
+  } catch {
+    // Ignore if tracking doc was never created
+  }
+}
+
+export async function lookupOrderStatusByUid(rawUid: string): Promise<PublicOrderTrackingInfo | null> {
+  const trackingId = sanitizeTrackingId(rawUid);
+  if (!trackingId) return null;
+  const path = `orderTracking/${trackingId}`;
+  try {
+    const snap = await getDoc(doc(db, 'orderTracking', trackingId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, any>;
+    return {
+      trackingId: String(data.trackingId || trackingId),
+      uidValue: String(data.uidValue || rawUid.trim()),
+      formTitle: String(data.formTitle || 'অনলাইন ফর্ম'),
+      status:
+        data.status === 'approved' || data.status === 'rejected'
+          ? data.status
+          : 'pending',
+      displayDateTime: String(data.displayDateTime || '—'),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 

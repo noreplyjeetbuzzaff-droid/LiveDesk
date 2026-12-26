@@ -55,6 +55,7 @@ import {
   createOrSaveForm,
   deleteExistingForm,
   deleteOrder,
+  deleteOrderTrackingDoc,
   duplicateExistingForm,
   ensureAdminRecord,
   fetchAllForms,
@@ -62,6 +63,7 @@ import {
   fetchAppSettings,
   markSubmissionsSynced,
   saveAppSettings,
+  syncOrderTrackingDoc,
   toggleFormFlags,
   updateFormSheetConfig,
   updateOrderData,
@@ -362,7 +364,7 @@ export default function App() {
         layoutWidth: 'narrow',
         buttonLabel: 'জমা দিন',
         bannerSubtitle: 'Fast Service Portal',
-        successMessage: 'ধন্যবাদ! আপনার অর্ডারটি কনফার্মেশনের জন্য সফলভাবে গ্রহণ করা হয়েছে।',
+        successMessage: 'তথ্য যাচাই চলছে, অনুগ্রহ করে অপেক্ষা করুন।',
         showProgressBar: false,
         headerStyle: 'portal',
         headerAlign: 'left',
@@ -572,6 +574,12 @@ export default function App() {
   ) => {
     try {
       await updateOrderStatus(order.formId, order.id, status, notes);
+      await syncOrderTrackingDoc({
+        uidValue: order.uidValue || order.id,
+        formTitle: order.formTitle,
+        status,
+        displayDateTime: order.displayDateTime,
+      });
       setOrders((prev) =>
         prev.map((o) =>
           o.id === order.id ? { ...o, status, ...(notes !== undefined ? { notes } : {}) } : o,
@@ -618,6 +626,12 @@ export default function App() {
   ) => {
     try {
       await updateOrderData(order.formId, order.id, data, notes, status);
+      await syncOrderTrackingDoc({
+        uidValue: order.uidValue || order.id,
+        formTitle: order.formTitle,
+        status,
+        displayDateTime: order.displayDateTime,
+      });
       setOrders((prev) =>
         prev.map((o) => (o.id === order.id ? { ...o, data, notes, status } : o)),
       );
@@ -637,6 +651,7 @@ export default function App() {
       loading: false,
       action: async () => {
         await deleteOrder(order.formId, order.id);
+        await deleteOrderTrackingDoc(order.uidValue, order.id);
         setOrders((prev) => prev.filter((o) => o.id !== order.id));
         notify('অর্ডারটি মুছে ফেলা হয়েছে।', 'success');
       },
@@ -1069,7 +1084,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#081020] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0C1526] fixed inset-y-0 left-0 z-30">
+      <aside className="print:hidden hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#0C1526] fixed inset-y-0 left-0 z-30">
         <div className="px-5 h-16 border-b border-slate-100 dark:border-slate-800/80 flex items-center gap-3">
           <span
             style={{ background: 'linear-gradient(135deg, #1D6FD8 0%, #0F4C9C 100%)' }}
@@ -1187,9 +1202,9 @@ export default function App() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div className="flex-1 lg:pl-64 print:pl-0 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#0C1526]/95 backdrop-blur-sm flex items-center justify-between gap-3">
+        <header className="print:hidden sticky top-0 z-20 h-16 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#0C1526]/95 backdrop-blur-sm flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -1241,7 +1256,7 @@ export default function App() {
         </header>
 
         {/* Active View Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 print:p-0 max-w-[1440px] w-full mx-auto">
           {nav === 'overview' && (
             <OverviewView
               forms={forms}
@@ -1348,7 +1363,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="মোবাইল অ্যাডমিন নেভিগেশন"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0C1526]/95 backdrop-blur-sm grid grid-cols-5 px-1"
+        className="print:hidden lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0C1526]/95 backdrop-blur-sm grid grid-cols-5 px-1"
       >
         {(
           [

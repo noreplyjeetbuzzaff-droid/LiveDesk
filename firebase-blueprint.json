@@ -93,6 +93,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["brandName", "defaultSheetMode", "updatedAt"]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Public non-PII order status lookup record indexed by sanitized Order ID / UID.",
+      "type": "object",
+      "properties": {
+        "trackingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uidValue": { "type": "string", "maxLength": 80 },
+        "formTitle": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "displayDateTime": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackingId", "uidValue", "formTitle", "status", "displayDateTime", "updatedAt"]
     }
   },
   "firestore": {
@@ -111,6 +125,10 @@
     "/forms/{formId}/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/FormSubmission" },
       "description": "PII-protected customer submissions and orders belonging to a form."
+    },
+    "/orderTracking/{trackingId}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Public exact-ID order status tracking collection without PII or passwords."
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },

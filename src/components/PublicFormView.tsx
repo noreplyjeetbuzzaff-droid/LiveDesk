@@ -16,6 +16,7 @@ import {
   Moon,
   Phone,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sun,
   Type,
@@ -42,6 +43,7 @@ import type {
   SubmissionFieldValue,
 } from '../types/form';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { OrderSearchCard } from './OrderSearchCard';
 import { PortalHeaderBanner } from './PortalHeaderBanner';
 import { Submit3DModal, type SubmitStage } from './Submit3DModal';
 import { Upgrading3DScene } from './Upgrading3DScene';
@@ -321,11 +323,17 @@ export function PublicFormView({
         await new Promise((resolve) => window.setTimeout(resolve, 1200 - elapsed));
       }
 
+      const rawMsg = (form.design.successMessage || '').trim();
+      const isLegacyCopy =
+        !rawMsg ||
+        rawMsg.includes('কনফার্মেশনের জন্য সফলভাবে গ্রহণ') ||
+        rawMsg.includes('অর্ডারটি কনফার্মেশনের জন্য');
+
       setSubmittedReceipt({
         submissionId: saved.id,
         uidValue: finalUidValue || saved.id,
         dateTime: serverCheck.displayDateTime,
-        message: form.design.successMessage || 'ধন্যবাদ! আপনার অর্ডারটি কনফার্মেশনের জন্য সফলভাবে গ্রহণ করা হয়েছে।',
+        message: isLegacyCopy ? 'তথ্য যাচাই চলছে, অনুগ্রহ করে অপেক্ষা করুন।' : rawMsg,
       });
     } catch (err: any) {
       console.error('Public submission error:', err);
@@ -415,9 +423,15 @@ export function PublicFormView({
       )}
 
       <main className="relative z-10 flex-1 px-3 sm:px-6 py-4 sm:py-10 flex flex-col justify-start sm:justify-center">
-        <div className={`mx-auto w-full ${maxWidthClass}`}>
+        <div
+          className={`mx-auto w-full ${
+            form && reason === 'ok'
+              ? 'max-w-5xl'
+              : maxWidthClass
+          }`}
+        >
           {loading ? (
-            <div className="bg-[#0F1B2E] border border-slate-800 rounded-2xl overflow-hidden shadow-2xl animate-pulse">
+            <div className="bg-[#0F1B2E] border border-slate-800 rounded-2xl overflow-hidden shadow-2xl animate-pulse max-w-lg mx-auto">
               <div className="h-28 bg-slate-800/80" />
               <div className="p-6 space-y-4">
                 <div className="h-4 bg-slate-800 rounded w-1/3" />
@@ -458,7 +472,10 @@ export function PublicFormView({
                 </p>
               </div>
             </div>
-          ) : submittedReceipt ? (
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
+              <div className={`w-full mx-auto ${maxWidthClass} lg:max-w-none`}>
+                {submittedReceipt ? (
             <div
               className={`rounded-2xl overflow-hidden border shadow-2xl ${
                 isPortal
@@ -483,11 +500,11 @@ export function PublicFormView({
                 <div className="w-16 h-16 rounded-full bg-emerald-500/15 text-emerald-400 flex items-center justify-center mx-auto border border-emerald-500/30">
                   <CheckCircle2 className="w-9 h-9" />
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <h1 className={`text-2xl font-bold ${isPortal ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
-                    অর্ডার কনফার্মেশনের জন্য গৃহীত হয়েছে!
+                    Submit Successful
                   </h1>
-                  <p className={`text-sm max-w-md mx-auto leading-relaxed ${isPortal ? 'text-slate-300' : 'text-slate-600 dark:text-slate-400'}`}>
+                  <p className={`text-[10px] max-w-md mx-auto leading-relaxed ${isPortal ? 'text-slate-300' : 'text-slate-600 dark:text-slate-400'}`}>
                     {submittedReceipt.message}
                   </p>
                 </div>
@@ -528,17 +545,33 @@ export function PublicFormView({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleResetForAnother}
-                  className={`px-6 py-3 rounded-xl border text-sm font-medium transition-colors ${
-                    isPortal
-                      ? 'border-slate-600 text-slate-200 hover:bg-slate-800'
-                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  আরেকটি ফর্ম পূরণ করুন
-                </button>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      document
+                        .getElementById('form-status-search')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white transition-colors ${
+                      isPortal ? 'bg-blue-600 hover:bg-blue-700' : 'bg-teal-700 hover:bg-teal-800'
+                    }`}
+                  >
+                    <Search className="w-4 h-4" />
+                    স্ট্যাটাস অনুসন্ধান
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetForAnother}
+                    className={`w-full sm:w-auto px-5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
+                      isPortal
+                        ? 'border-slate-600 text-slate-200 hover:bg-slate-800'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    আরেকটি ফর্ম পূরণ করুন
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -1019,6 +1052,16 @@ export function PublicFormView({
                 </div>
               </div>
             </form>
+                )}
+              </div>
+
+              <aside
+                id="form-status-search"
+                className="w-full lg:sticky lg:top-6"
+              >
+                <OrderSearchCard darkMode={isPortal || darkMode} compact />
+              </aside>
+            </div>
           )}
         </div>
       </main>

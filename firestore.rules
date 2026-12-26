@@ -159,6 +159,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidOrderTracking(data, trackingId) {
+      return data.keys().hasAll([
+          'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'updatedAt'
+        ]) &&
+        data.trackingId == trackingId &&
+        isValidId(data.trackingId) &&
+        data.uidValue is string && data.uidValue.size() >= 1 && data.uidValue.size() <= 80 &&
+        data.formTitle is string && data.formTitle.size() >= 1 && data.formTitle.size() <= 180 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.displayDateTime is string && data.displayDateTime.size() >= 1 && data.displayDateTime.size() <= 64 &&
+        data.updatedAt is timestamp;
+    }
+
     // ------------------------------------------------------------------
     // /admins/{adminUid}
     // ------------------------------------------------------------------
@@ -233,6 +249,25 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['formId', 'isActive', 'isPublic']);
       allow delete: if isAdmin() && isValidSlug(slug);
+    }
+
+    // ------------------------------------------------------------------
+    // /orderTracking/{trackingId} (Non-PII exact-ID public order lookup)
+    // ------------------------------------------------------------------
+    match /orderTracking/{trackingId} {
+      allow get: if isValidId(trackingId);
+      allow list: if isAdmin();
+      allow create: if isValidId(trackingId) &&
+        isValidOrderTracking(incoming(), trackingId) &&
+        incoming().status == 'pending' &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(trackingId) &&
+        isValidOrderTracking(incoming(), trackingId) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'trackingId', 'uidValue', 'formTitle', 'status', 'displayDateTime', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(trackingId);
     }
 
     // ------------------------------------------------------------------

@@ -11,8 +11,8 @@ export function PublicPortalView({
   onToggleTheme,
 }: PublicPortalViewProps) {
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden">
-      <header className="w-full px-6 pt-5 relative z-10">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#081020] text-slate-900 dark:text-slate-100 flex flex-col overflow-hidden">
+      <header className="w-full px-4 sm:px-6 pt-5 relative z-10">
         <div className="max-w-5xl mx-auto flex items-center justify-end">
           <button
             type="button"
