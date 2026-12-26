@@ -1,0 +1,1277 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Globe,
+  Info,
+  Loader2,
+  MessageCircle,
+  Palette,
+  RotateCcw,
+  Search,
+  Send,
+  Share2,
+  Smile,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  ADMIN_QUICK_REPLIES,
+  DEFAULT_LIVE_CHAT_SETTINGS,
+  deleteLiveChatSession,
+  fetchLiveChatSettings,
+  formatChatDateLabel,
+  formatChatTimeShort,
+  markChatReadByAdmin,
+  saveLiveChatSettings,
+  sendLiveChatMessage,
+  setLiveChatTyping,
+  subscribeAdminLiveChats,
+  subscribeLiveChatMessages,
+  updateLiveChatStatus,
+} from '../lib/liveChatService';
+import { compressImageToDataUrl } from '../lib/validation';
+import type {
+  LiveChatMessage,
+  LiveChatSession,
+  LiveChatSettings,
+  LiveChatStatus,
+} from '../types/form';
+
+interface AdminLiveChatViewProps {
+  onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
+  onOpenStandaloneChat: () => void;
+  onUnreadCountChange?: (count: number) => void;
+}
+
+const EMOJI_LIST = ['👋', '😊', '🙏', '✅', '👍', '❤️', '🔥', '🎉', '⚠️', '📌', '💬', '📸'];
+
+const STATUS_LABELS: Record<LiveChatStatus, string> = {
+  open: 'খোলা',
+  pending: 'অপেক্ষমাণ',
+  resolved: 'সমাধান',
+};
+
+const FILTER_TABS: Array<{ id: 'all' | LiveChatStatus; label: string }> = [
+  { id: 'all', label: 'সব' },
+  { id: 'open', label: 'খোলা' },
+  { id: 'pending', label: 'অপেক্ষমাণ' },
+  { id: 'resolved', label: 'সমাধান' },
+];
+
+export function AdminLiveChatView({
+  onNotify,
+  onOpenStandaloneChat,
+  onUnreadCountChange,
+}: AdminLiveChatViewProps) {
+  const [sessions, setSessions] = useState<LiveChatSession[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<LiveChatMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+
+  const [filterStatus, setFilterStatus] = useState<'all' | LiveChatStatus>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mobileShowChat, setMobileShowChat] = useState(false);
+
+  const [composerText, setComposerText] = useState('');
+  const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [rightPanelTab, setRightPanelTab] = useState<'info' | 'design'>('design');
+  const [showMobileRightPanel, setShowMobileRightPanel] = useState(false);
+
+  const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
+  const [draftSettings, setDraftSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
+  const lastTypingSentRef = useRef<boolean>(false);
+
+  const standaloneChatUrl = useMemo(() => {
+    try {
+      return `${window.location.origin}/live-chat`;
+    } catch {
+      return '/live-chat';
+    }
+  }, []);
+
+  // Load branding settings once
+  useEffect(() => {
+    let active = true;
+    fetchLiveChatSettings().then((cfg) => {
+      if (!active) return;
+      setSettings(cfg);
+      setDraftSettings(cfg);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Live subscribe to admin inbox sessions
+  useEffect(() => {
+    const unsub = subscribeAdminLiveChats(
+      (list) => {
+        setSessions(list);
+        setLoadingSessions(false);
+        const totalUnread = list.reduce((sum, s) => sum + (Number(s.unreadByAdmin) || 0), 0);
+        if (onUnreadCountChange) onUnreadCountChange(totalUnread);
+        setSelectedId((prev) => {
+          if (prev && list.some((s) => s.id === prev)) return prev;
+          return list[0]?.id || null;
+        });
+      },
+      () => {
+        setLoadingSessions(false);
+        onNotify('লাইভ চ্যাট লোড করতে সমস্যা হয়েছে। অনুগ্রহ করে রিলোড দিন।', 'error');
+      },
+      50,
+    );
+    return () => unsub();
+  }, [onNotify, onUnreadCountChange]);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === selectedId) || null,
+    [sessions, selectedId],
+  );
+
+  // Live subscribe to messages for active session
+  useEffect(() => {
+    if (!selectedId) {
+      setMessages([]);
+      return;
+    }
+    setLoadingMessages(true);
+    const unsub = subscribeLiveChatMessages(
+      selectedId,
+      (list) => {
+        setMessages(list);
+        setLoadingMessages(false);
+      },
+      () => {
+        setLoadingMessages(false);
+      },
+      120,
+    );
+    markChatReadByAdmin(selectedId);
+    return () => unsub();
+  }, [selectedId]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, activeSession?.visitorTyping]);
+
+  // Clear typing status on unmount or session switch
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+      if (selectedId && lastTypingSentRef.current) {
+        setLiveChatTyping(selectedId, 'agent', false);
+        lastTypingSentRef.current = false;
+      }
+    };
+  }, [selectedId]);
+
+  const filteredSessions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return sessions.filter((s) => {
+      if (filterStatus !== 'all' && s.status !== filterStatus) return false;
+      if (!q) return true;
+      return (
+        s.visitorName.toLowerCase().includes(q) ||
+        (s.visitorContact || '').toLowerCase().includes(q) ||
+        (s.topic || '').toLowerCase().includes(q) ||
+        s.lastMessage.toLowerCase().includes(q) ||
+        s.formTitle.toLowerCase().includes(q)
+      );
+    });
+  }, [sessions, filterStatus, searchQuery]);
+
+  const openCount = useMemo(() => sessions.filter((s) => s.status === 'open').length, [sessions]);
+  const unreadTotal = useMemo(
+    () => sessions.reduce((acc, s) => acc + (Number(s.unreadByAdmin) || 0), 0),
+    [sessions],
+  );
+
+  const handleCopy = async (text: string, key: string, notice = 'কপি করা হয়েছে।') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      onNotify(notice, 'success');
+      window.setTimeout(() => setCopiedKey(null), 1600);
+    } catch {
+      onNotify('কপি করা সম্ভব হয়নি।', 'error');
+    }
+  };
+
+  const handleComposerChange = (val: string) => {
+    setComposerText(val);
+    if (!activeSession) return;
+    if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    const hasText = val.trim().length > 0;
+    if (hasText && !lastTypingSentRef.current) {
+      lastTypingSentRef.current = true;
+      setLiveChatTyping(activeSession.id, 'agent', true);
+    }
+    typingTimerRef.current = window.setTimeout(() => {
+      if (lastTypingSentRef.current && activeSession) {
+        lastTypingSentRef.current = false;
+        setLiveChatTyping(activeSession.id, 'agent', false);
+      }
+    }, 2500);
+  };
+
+  const handleSendReply = async (e?: React.FormEvent, override?: { text: string; type: 'text' | 'checklist' }) => {
+    if (e) e.preventDefault();
+    if (!activeSession || sending) return;
+    const text = (override ? override.text : composerText).trim();
+    const img = override ? null : pendingImageDataUrl;
+    if (!text && !img) return;
+
+    setSending(true);
+    setShowEmoji(false);
+    try {
+      await sendLiveChatMessage({
+        sessionId: activeSession.id,
+        sender: 'agent',
+        senderName: settings.agentLabel || 'Live Agent',
+        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        messageType: override ? override.type : img ? 'image' : 'text',
+        ...(img ? { imageDataUrl: img } : {}),
+      });
+      if (!override) {
+        setComposerText('');
+        setPendingImageDataUrl(null);
+      }
+      lastTypingSentRef.current = false;
+    } catch {
+      onNotify('মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।', 'error');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handlePickImage = async (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify('অনুগ্রহ করে একটি ছবি (JPG/PNG) নির্বাচন করুন।', 'error');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify('ছবির সাইজ সর্বোচ্চ 5 MB হতে পারবে।', 'error');
+      return;
+    }
+    const compressed = await compressImageToDataUrl(file, 640, 0.65);
+    if (!compressed) {
+      onNotify('ছবিটি কমপ্রেস করা যায়নি, ছোট ছবি দিন।', 'error');
+      return;
+    }
+    setPendingImageDataUrl(compressed);
+  };
+
+  const handleStatusChange = async (sessionId: string, status: LiveChatStatus) => {
+    try {
+      await updateLiveChatStatus(sessionId, status);
+      onNotify(`চ্যাট স্ট্যাটাস "${STATUS_LABELS[status]}" করা হয়েছে।`, 'success');
+    } catch {
+      onNotify('স্ট্যাটাস আপডেট করা যায়নি।', 'error');
+    }
+  };
+
+  const handleDeleteConfirmed = async () => {
+    if (!confirmDeleteId || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteLiveChatSession(confirmDeleteId);
+      if (selectedId === confirmDeleteId) {
+        setSelectedId(null);
+        setMobileShowChat(false);
+      }
+      onNotify('চ্যাট কনভারসেশন ডিলিট করা হয়েছে।', 'success');
+    } catch {
+      onNotify('চ্যাট ডিলিট করা যায়নি।', 'error');
+    } finally {
+      setDeleting(false);
+      setConfirmDeleteId(null);
+    }
+  };
+
+  const handleSaveWidgetSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingSettings) return;
+    setSavingSettings(true);
+    try {
+      await saveLiveChatSettings({
+        brandTitle: draftSettings.brandTitle,
+        agentLabel: draftSettings.agentLabel,
+        welcomeHeading: draftSettings.welcomeHeading,
+        welcomeSubtitle: draftSettings.welcomeSubtitle || '',
+        welcomeBody: draftSettings.welcomeBody || '',
+        replyHint: draftSettings.replyHint || '',
+        extraAgentsCount: draftSettings.extraAgentsCount,
+        primaryColor: draftSettings.primaryColor || '#6366F1',
+        isOnline: draftSettings.isOnline,
+      });
+      setSettings({ ...draftSettings });
+      onNotify('লাইভ চ্যাট উইজেট ডিজাইন সংরক্ষণ হয়েছে।', 'success');
+    } catch {
+      onNotify('ডিজাইন সংরক্ষণ করা যায়নি।', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const accent = settings.primaryColor || '#6366F1';
+
+  const renderRightPanelContent = () => (
+    <div className="flex flex-col h-full bg-white dark:bg-[#0C1526]">
+      <div className="flex items-center border-b border-slate-200 dark:border-slate-800 px-3 pt-2.5 gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => setRightPanelTab('design')}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            rightPanelTab === 'design'
+              ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
+          }`}
+        >
+          <Palette className="w-3.5 h-3.5" />
+          উইজেট ডিজাইন
+        </button>
+        <button
+          type="button"
+          onClick={() => setRightPanelTab('info')}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            rightPanelTab === 'info'
+              ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
+              : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
+          }`}
+        >
+          <Info className="w-3.5 h-3.5" />
+          ভিজিটর তথ্য
+        </button>
+      </div>
+
+      {rightPanelTab === 'info' ? (
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {!activeSession ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
+              তথ্য দেখতে একটি কনভারসেশন নির্বাচন করুন।
+            </p>
+          ) : (
+            <>
+              <div className="flex items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div className="w-10 h-10 rounded-full bg-[#EDE9FE] text-[#4F46E5] flex items-center justify-center font-bold text-sm shrink-0">
+                  {activeSession.visitorName.trim().charAt(0).toUpperCase() || 'V'}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {activeSession.visitorName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {activeSession.visitorContact || 'কোনো নম্বর দেওয়া হয়নি'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">বিষয়</span>
+                  <span className="font-medium text-slate-900 dark:text-slate-100 text-right truncate max-w-[170px]">
+                    {activeSession.topic || 'সাধারণ সাপোর্ট'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">উৎস</span>
+                  <span className="font-medium text-slate-900 dark:text-slate-100 text-right truncate max-w-[170px]">
+                    {activeSession.formTitle}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">শুরু</span>
+                  <span className="font-medium text-slate-900 dark:text-slate-100 tabular-nums">
+                    {formatChatDateLabel(activeSession.createdAt)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">সেশন আইডি</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(activeSession.id, 'sid', 'সেশন আইডি কপি হয়েছে।')}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] text-[#4F46E5] dark:text-indigo-300 hover:underline truncate max-w-[160px]"
+                  >
+                    <span className="truncate">{activeSession.id.slice(0, 14)}…</span>
+                    {copiedKey === 'sid' ? <Check className="w-3 h-3 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  চ্যাট স্ট্যাটাস পরিবর্তন
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['open', 'pending', 'resolved'] as LiveChatStatus[]).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => handleStatusChange(activeSession.id, st)}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
+                        activeSession.status === st
+                          ? st === 'resolved'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : st === 'pending'
+                            ? 'bg-amber-500 text-white border-amber-500'
+                            : 'bg-[#6366F1] text-white border-[#6366F1]'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {STATUS_LABELS[st]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(activeSession.id)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  কনভারসেশন ডিলিট করুন
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+          {/* Exact LiveDesk Welcome Hero Mini Preview */}
+          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
+            <div
+              className="p-3.5 text-white relative"
+              style={{
+                background: `linear-gradient(165deg, ${draftSettings.primaryColor || '#6366F1'} 0%, #9E97FF 55%, #EEF0FF 100%)`,
+              }}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <div className="w-7 h-7 rounded-lg bg-[#2596FF] flex items-center justify-center shadow-sm">
+                  <Globe className="w-4 h-4 text-white" />
+                </div>
+                <div className="flex items-center -space-x-1.5">
+                  <span className="w-5 h-5 rounded-full bg-rose-200 border border-white flex items-center justify-center text-[8px] font-bold text-rose-800">
+                    A
+                  </span>
+                  <span className="w-5 h-5 rounded-full bg-sky-200 border border-white flex items-center justify-center text-[8px] font-bold text-sky-800">
+                    R
+                  </span>
+                  <span className="w-5 h-5 rounded-full bg-emerald-500 border border-white flex items-center justify-center text-[8px] font-bold text-white">
+                    S
+                  </span>
+                  <span className="w-5 h-5 rounded-full bg-white/95 border border-white flex items-center justify-center text-[7px] font-bold text-slate-700 tabular-nums">
+                    +{draftSettings.extraAgentsCount}
+                  </span>
+                </div>
+              </div>
+              <p className="text-xs font-extrabold leading-snug drop-shadow-sm">
+                ✨ {draftSettings.welcomeHeading || 'স্বাগতম'} ✨
+              </p>
+              {draftSettings.welcomeSubtitle && (
+                <p className="text-[10px] text-white/95 mt-0.5 truncate">
+                  {draftSettings.welcomeSubtitle}
+                </p>
+              )}
+              <div className="mt-2.5 bg-white rounded-xl p-2.5 text-slate-800 shadow-sm space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <div
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-white shrink-0"
+                    style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold text-slate-900 truncate">
+                      ✨ {draftSettings.brandTitle} - এ স্বাগতম
+                    </p>
+                    <p className="text-[9px] text-slate-500 line-clamp-2 leading-tight">
+                      {draftSettings.welcomeBody}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-[9px] text-emerald-600 font-medium flex items-center gap-1">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      draftSettings.isOnline ? 'bg-emerald-500' : 'bg-slate-400'
+                    }`}
+                  />
+                  {draftSettings.isOnline ? draftSettings.replyHint || 'Online now' : 'Offline — leave a message'}
+                </p>
+                <div
+                  className="w-full py-1.5 rounded-full text-center text-white text-[10px] font-bold"
+                  style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
+                >
+                  Start Conversation
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveWidgetSettings} className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  ব্র্যান্ড নাম
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draftSettings.brandTitle}
+                  onChange={(e) => setDraftSettings((p) => ({ ...p, brandTitle: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  এজেন্ট নাম
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={draftSettings.agentLabel}
+                  onChange={(e) => setDraftSettings((p) => ({ ...p, agentLabel: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                ওয়েলকাম হেডিং
+              </label>
+              <input
+                type="text"
+                maxLength={140}
+                value={draftSettings.welcomeHeading}
+                onChange={(e) => setDraftSettings((p) => ({ ...p, welcomeHeading: e.target.value }))}
+                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                সাবটাইটেল / অফার লাইন
+              </label>
+              <input
+                type="text"
+                maxLength={200}
+                value={draftSettings.welcomeSubtitle || ''}
+                onChange={(e) => setDraftSettings((p) => ({ ...p, welcomeSubtitle: e.target.value }))}
+                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                স্বাগতম বার্তা
+              </label>
+              <textarea
+                rows={2}
+                maxLength={300}
+                value={draftSettings.welcomeBody || ''}
+                onChange={(e) => setDraftSettings((p) => ({ ...p, welcomeBody: e.target.value }))}
+                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  অতিরিক্ত এজেন্ট (+সংখ্যা)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={999}
+                  value={draftSettings.extraAgentsCount}
+                  onChange={(e) =>
+                    setDraftSettings((p) => ({ ...p, extraAgentsCount: Number(e.target.value) || 0 }))
+                  }
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                  থিম কালার
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    value={draftSettings.primaryColor || '#6366F1'}
+                    onChange={(e) => setDraftSettings((p) => ({ ...p, primaryColor: e.target.value }))}
+                    className="w-8 h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer shrink-0"
+                  />
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={draftSettings.primaryColor || '#6366F1'}
+                    onChange={(e) => setDraftSettings((p) => ({ ...p, primaryColor: e.target.value }))}
+                    className="w-full px-2 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between py-1">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                লাইভ চ্যাট অনলাইন স্ট্যাটাস
+              </span>
+              <button
+                type="button"
+                onClick={() => setDraftSettings((p) => ({ ...p, isOnline: !p.isOnline }))}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                  draftSettings.isOnline
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {draftSettings.isOnline ? 'অনলাইন' : 'অফলাইন'}
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-white text-xs font-semibold transition-opacity disabled:opacity-60"
+              style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
+            >
+              {savingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              ডিজাইন সংরক্ষণ করুন
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Clean top workspace strip */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold text-slate-900 dark:text-white">
+            লাইভ চ্যাট সিস্টেম
+          </h1>
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            <span>মোট চ্যাট: {sessions.length}</span>
+            <span aria-hidden="true">·</span>
+            <span>খোলা: {openCount}</span>
+            <span aria-hidden="true">·</span>
+            <span>অপঠিত: {unreadTotal}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={() => handleCopy(standaloneChatUrl, 'url', 'লাইভ চ্যাট লিংক কপি হয়েছে।')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+          >
+            {copiedKey === 'url' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            চ্যাট লিংক কপি
+          </button>
+          <button
+            type="button"
+            onClick={onOpenStandaloneChat}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-white text-xs font-semibold shadow-sm transition-opacity hover:opacity-95 whitespace-nowrap"
+            style={{ backgroundColor: accent }}
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            লাইভ চ্যাট খুলুন
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRightPanelTab('design');
+              setShowMobileRightPanel(true);
+            }}
+            className="xl:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            <Palette className="w-3.5 h-3.5" />
+            ডিজাইন
+          </button>
+        </div>
+      </div>
+
+      {/* Main 3-column LiveDesk Admin Console */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0C1526] overflow-hidden flex h-[calc(100vh-220px)] min-h-[560px]">
+        {/* Left: Conversation Inbox */}
+        <aside
+          className={`${
+            mobileShowChat ? 'hidden md:flex' : 'flex'
+          } flex-col w-full md:w-72 lg:w-80 border-r border-slate-200 dark:border-slate-800 shrink-0 min-w-0`}
+        >
+          <div className="p-3 border-b border-slate-100 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-[#2596FF] flex items-center justify-center shrink-0">
+                <Globe className="w-4 h-4 text-white" />
+              </div>
+              <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                {settings.brandTitle} ইনবক্স
+              </span>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="নাম, বিষয় বা মেসেজ খুঁজুন..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#6366F1]/25"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-lg">
+              {FILTER_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilterStatus(tab.id)}
+                  className={`flex-1 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    filterStatus === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+            {loadingSessions ? (
+              <div className="p-4 space-y-3 animate-pulse">
+                {[1, 2, 3].map((k) => (
+                  <div key={k} className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
+                    <div className="flex-1 space-y-1.5">
+                      <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-1/2" />
+                      <div className="h-2.5 bg-slate-100 dark:bg-slate-800/60 rounded w-4/5" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : filteredSessions.length === 0 ? (
+              <div className="p-6 text-center space-y-3">
+                <div className="w-11 h-11 rounded-full bg-[#EDE9FE] text-[#4F46E5] flex items-center justify-center mx-auto">
+                  <MessageCircle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    এখনো কোনো লাইভ চ্যাট নেই
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    কাস্টমাররা লাইভ চ্যাট লিংকে মেসেজ পাঠালেই এখানে রিয়েল-টাইমে দেখা যাবে।
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenStandaloneChat}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-[11px] font-semibold"
+                  style={{ backgroundColor: accent }}
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  টেস্ট চ্যাট খুলুন
+                </button>
+              </div>
+            ) : (
+              filteredSessions.map((s) => {
+                const selected = s.id === selectedId;
+                const unread = Number(s.unreadByAdmin) || 0;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(s.id);
+                      setMobileShowChat(true);
+                      if (unread > 0) markChatReadByAdmin(s.id);
+                    }}
+                    className={`w-full text-left px-3 py-3 flex items-start gap-2.5 transition-colors ${
+                      selected
+                        ? 'bg-[#EDE9FE]/60 dark:bg-indigo-500/15'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <div className="w-9 h-9 rounded-full bg-[#EDE9FE] text-[#4F46E5] flex items-center justify-center font-bold text-xs shrink-0">
+                      {s.visitorName.trim().charAt(0).toUpperCase() || 'V'}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {s.visitorName}
+                        </span>
+                        <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                          {formatChatTimeShort(s.updatedAt)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                        {s.lastSender === 'agent' ? 'আপনি: ' : ''}
+                        {s.lastMessage || 'নতুন চ্যাট'}
+                      </p>
+                      <div className="flex items-center justify-between gap-2 mt-1">
+                        <span className="text-[10px] text-slate-400 truncate">
+                          {STATUS_LABELS[s.status]} · {s.topic || 'সাপোর্ট'}
+                        </span>
+                        {unread > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#6366F1] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
+                            {unread > 99 ? '99+' : unread}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* Center: LiveDesk-style Real-Time Chat Window */}
+        <section
+          className={`${
+            mobileShowChat ? 'flex' : 'hidden md:flex'
+          } flex-1 flex-col min-w-0 bg-white dark:bg-[#0F172A]`}
+        >
+          {!activeSession ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
+              <div className="w-14 h-14 rounded-2xl bg-[#2596FF] flex items-center justify-center shadow-sm">
+                <Globe className="w-8 h-8 text-white" />
+              </div>
+              <div className="space-y-1 max-w-sm">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  {settings.brandTitle} লাইভ চ্যাট প্রস্তুত
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  বাম তালিকা থেকে একটি চ্যাট নির্বাচন করুন, অথবা নতুন লাইভ চ্যাট লিংকটি কপি করে কাস্টমারদের সাথে শেয়ার করুন।
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(standaloneChatUrl, 'empty-url', 'লাইভ চ্যাট লিংক কপি হয়েছে।')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  লিংক কপি করুন
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenStandaloneChat}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-white text-xs font-semibold"
+                  style={{ backgroundColor: accent }}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  লাইভ উইজেট দেখুন
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Exact LiveDesk Header */}
+              <div className="h-14 px-3 sm:px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-white shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setMobileShowChat(false)}
+                    className="md:hidden p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+                    aria-label="তালিকায় ফিরুন"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <div className="w-8 h-8 rounded-lg bg-[#2596FF] flex items-center justify-center shrink-0">
+                    <Globe className="w-5 h-5 text-white" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {activeSession.visitorName}
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {activeSession.visitorContact || activeSession.topic || settings.agentLabel}
+                      {' · '}
+                      {STATUS_LABELS[activeSession.status]}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {activeSession.status !== 'resolved' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleStatusChange(activeSession.id, 'resolved')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold transition-colors whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      সমাধান
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleStatusChange(activeSession.id, 'open')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition-colors whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      পুনরায় খুলুন
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRightPanelTab('info');
+                      setShowMobileRightPanel(true);
+                    }}
+                    className="xl:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                    title="ভিজিটর তথ্য"
+                  >
+                    <Info className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(activeSession.id)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                    title="চ্যাট ডিলিট"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Exact LiveDesk Light Chat Feed */}
+              <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-4 bg-white">
+                <div className="text-center">
+                  <span className="text-[11px] text-slate-400 font-medium">
+                    {formatChatDateLabel(activeSession.createdAt)}
+                  </span>
+                </div>
+
+                {loadingMessages ? (
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="w-5 h-5 animate-spin text-[#6366F1]" />
+                  </div>
+                ) : (
+                  messages.map((msg) => {
+                    if (msg.sender === 'visitor') {
+                      return (
+                        <div key={msg.id} className="flex justify-end">
+                          <div className="max-w-[82%] sm:max-w-[70%] bg-[#EDE9FE] text-slate-900 rounded-2xl rounded-br-sm px-3.5 py-2.5 text-[13px] leading-relaxed space-y-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                            {msg.imageDataUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImage(msg.imageDataUrl || null)}
+                                className="block rounded-xl overflow-hidden border border-indigo-200/80"
+                              >
+                                <img
+                                  src={msg.imageDataUrl}
+                                  alt="ভিজিটরের পাঠানো স্ক্রিনশট"
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-56 w-auto object-contain bg-white"
+                                />
+                              </button>
+                            )}
+                            <div className="flex items-start gap-2">
+                              {msg.messageType === 'btn' && (
+                                <span className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/90 text-slate-700 text-[9px] font-bold shrink-0 tracking-wide">
+                                  BTN
+                                </span>
+                              )}
+                              <span className="whitespace-pre-wrap break-words">{msg.text}</span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 text-right tabular-nums">
+                              {formatChatTimeShort(msg.createdAt)}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={msg.id} className="flex items-start gap-2.5">
+                        <div className="w-7 h-7 rounded-full bg-[#DDD6FE] text-[#4338CA] flex items-center justify-center shrink-0 mt-0.5">
+                          <Share2 className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="max-w-[85%] sm:max-w-[74%] space-y-1">
+                          <p className="text-[11px] font-medium text-slate-500">
+                            {msg.senderName || settings.agentLabel}
+                          </p>
+                          <div className="text-[13px] text-slate-900 leading-relaxed whitespace-pre-wrap break-words space-y-2">
+                            {msg.imageDataUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImage(msg.imageDataUrl || null)}
+                                className="block rounded-xl overflow-hidden border border-slate-200"
+                              >
+                                <img
+                                  src={msg.imageDataUrl}
+                                  alt="এজেন্টের পাঠানো ছবি"
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-56 w-auto object-contain bg-slate-50"
+                                />
+                              </button>
+                            )}
+                            <p>{msg.text}</p>
+                          </div>
+                          <div className="flex items-center gap-2 text-slate-400">
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(msg.text, `msg_${msg.id}`, 'মেসেজ কপি হয়েছে।')}
+                              className="hover:text-slate-600 transition-colors"
+                              title="কপি"
+                            >
+                              {copiedKey === `msg_${msg.id}` ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <span className="text-[10px] tabular-nums">
+                              {formatChatTimeShort(msg.createdAt)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+
+                {activeSession.visitorTyping && (
+                  <div className="flex justify-end">
+                    <div className="bg-[#EDE9FE] px-3.5 py-2.5 rounded-2xl rounded-br-sm inline-flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1] animate-bounce" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1] animate-bounce [animation-delay:120ms]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#6366F1] animate-bounce [animation-delay:240ms]" />
+                    </div>
+                  </div>
+                )}
+
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* Ready Quick-Reply Buttons Tray */}
+              <div className="px-3 sm:px-4 py-2 border-t border-slate-100 bg-slate-50/70 flex items-center gap-1.5 overflow-x-auto shrink-0">
+                {ADMIN_QUICK_REPLIES.map((qr) => (
+                  <button
+                    key={qr.id}
+                    type="button"
+                    disabled={sending}
+                    onClick={() =>
+                      handleSendReply(undefined, {
+                        text: qr.text,
+                        type: qr.messageType === 'checklist' ? 'checklist' : 'text',
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-full border border-[#C7D2FE] bg-white hover:bg-[#EDE9FE] text-[#4338CA] text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+                  >
+                    {qr.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Pending Image Preview */}
+              {pendingImageDataUrl && (
+                <div className="px-4 py-2 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+                  <img
+                    src={pendingImageDataUrl}
+                    alt="পাঠানোর জন্য নির্বাচিত ছবি"
+                    referrerPolicy="no-referrer"
+                    className="h-12 w-12 rounded-lg object-cover border border-slate-200"
+                  />
+                  <span className="text-xs text-slate-600 flex-1">ছবি পাঠানোর জন্য প্রস্তুত</span>
+                  <button
+                    type="button"
+                    onClick={() => setPendingImageDataUrl(null)}
+                    className="p-1 rounded-full hover:bg-slate-100 text-slate-500"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Exact LiveDesk Bottom Composer */}
+              <form
+                onSubmit={handleSendReply}
+                className="relative px-3 sm:px-4 py-2.5 border-t border-slate-200 bg-white shrink-0"
+              >
+                {showEmoji && (
+                  <div className="absolute bottom-14 right-16 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid grid-cols-6 gap-1 z-20">
+                    {EMOJI_LIST.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => {
+                          handleComposerChange(`${composerText}${em}`);
+                          setShowEmoji(false);
+                        }}
+                        className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 focus-within:border-[#6366F1] focus-within:ring-2 focus-within:ring-[#6366F1]/15">
+                  <input
+                    type="text"
+                    value={composerText}
+                    onChange={(e) => handleComposerChange(e.target.value)}
+                    placeholder="Type a message"
+                    className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEmoji((v) => !v)}
+                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors"
+                    title="ইমোজি"
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors"
+                    title="ছবি পাঠান"
+                  >
+                    <Upload className="w-4 h-4" />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handlePickImage(e.target.files?.[0] || null);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || (!composerText.trim() && !pendingImageDataUrl)}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-white transition-opacity disabled:opacity-45 shrink-0"
+                    style={{ backgroundColor: accent }}
+                    title="পাঠান"
+                  >
+                    {sending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+        </section>
+
+        {/* Right: Desktop Info & Live Widget Design Panel */}
+        <aside className="hidden xl:flex flex-col w-[320px] border-l border-slate-200 dark:border-slate-800 shrink-0">
+          {renderRightPanelContent()}
+        </aside>
+      </div>
+
+      {/* Mobile/Tablet Drawer for Design / Visitor Info */}
+      {showMobileRightPanel && (
+        <div className="fixed inset-0 z-50 xl:hidden flex justify-end">
+          <div
+            className="fixed inset-0 bg-slate-950/50"
+            onClick={() => setShowMobileRightPanel(false)}
+          />
+          <div className="relative w-80 max-w-[92vw] h-full bg-white dark:bg-[#0C1526] shadow-2xl flex flex-col z-10">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                {rightPanelTab === 'design' ? 'উইজেট ডিজাইন' : 'ভিজিটর তথ্য'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMobileRightPanel(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-hidden">{renderRightPanelContent()}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {confirmDeleteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              কনভারসেশন ডিলিট করবেন?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              এই চ্যাটের সকল মেসেজ স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteId(null)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDeleteConfirmed}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                ডিলিট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Image Viewer */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImage(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 text-white hover:bg-white/25"
+            aria-label="বন্ধ করুন"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxImage}
+            alt="বড় ছবি"
+            referrerPolicy="no-referrer"
+            className="max-w-full max-h-[88vh] rounded-xl object-contain"
+          />
+        </div>
+      )}
+    </div>
+  );
+}

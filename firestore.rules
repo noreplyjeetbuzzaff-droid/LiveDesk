@@ -13,6 +13,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidSessionId(id) {
+      return id is string && id.size() >= 16 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidSlug(slug) {
       return slug is string && slug.size() >= 2 && slug.size() <= 64 && slug.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -191,6 +195,76 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidLiveChatSession(data, sessionId) {
+      return data.keys().hasAll([
+          'id', 'formTitle', 'visitorName', 'status', 'lastMessage', 'lastSender',
+          'unreadByAdmin', 'unreadByVisitor', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'formId', 'formTitle', 'visitorName', 'visitorContact', 'topic',
+          'status', 'lastMessage', 'lastSender', 'unreadByAdmin', 'unreadByVisitor',
+          'visitorTyping', 'agentTyping', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == sessionId &&
+        isValidSessionId(data.id) &&
+        (!('formId' in data) || isValidId(data.formId)) &&
+        data.formTitle is string && data.formTitle.size() >= 1 && data.formTitle.size() <= 180 &&
+        data.visitorName is string && data.visitorName.size() >= 1 && data.visitorName.size() <= 100 &&
+        isValidOptString(data, 'visitorContact', 120) &&
+        isValidOptString(data, 'topic', 120) &&
+        data.status in ['open', 'pending', 'resolved'] &&
+        data.lastMessage is string && data.lastMessage.size() <= 500 &&
+        data.lastSender in ['visitor', 'agent', 'system'] &&
+        data.unreadByAdmin is number && data.unreadByAdmin >= 0 && data.unreadByAdmin <= 9999 &&
+        data.unreadByVisitor is number && data.unreadByVisitor >= 0 && data.unreadByVisitor <= 9999 &&
+        isValidOptBool(data, 'visitorTyping') &&
+        isValidOptBool(data, 'agentTyping') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLiveChatMessage(data, sessionId, messageId) {
+      return data.keys().hasAll([
+          'id', 'sessionId', 'sender', 'senderName', 'text', 'messageType', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'sessionId', 'sender', 'senderName', 'text', 'messageType', 'imageDataUrl', 'createdAt'
+        ]) &&
+        data.id == messageId &&
+        isValidId(data.id) &&
+        data.sessionId == sessionId &&
+        isValidSessionId(data.sessionId) &&
+        data.sender in ['visitor', 'agent', 'system'] &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+        data.text is string && data.text.size() <= 2000 &&
+        data.messageType in ['text', 'btn', 'image', 'checklist'] &&
+        isValidOptString(data, 'imageDataUrl', 160000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLiveChatSettings(data, configId) {
+      return data.keys().hasAll([
+          'id', 'brandTitle', 'agentLabel', 'welcomeHeading',
+          'extraAgentsCount', 'primaryColor', 'isOnline', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'brandTitle', 'agentLabel', 'welcomeHeading', 'welcomeSubtitle',
+          'welcomeBody', 'replyHint', 'extraAgentsCount', 'primaryColor', 'isOnline', 'updatedAt'
+        ]) &&
+        data.id == configId &&
+        isValidId(data.id) &&
+        data.brandTitle is string && data.brandTitle.size() >= 1 && data.brandTitle.size() <= 80 &&
+        data.agentLabel is string && data.agentLabel.size() >= 1 && data.agentLabel.size() <= 80 &&
+        data.welcomeHeading is string && data.welcomeHeading.size() >= 1 && data.welcomeHeading.size() <= 140 &&
+        isValidOptString(data, 'welcomeSubtitle', 200) &&
+        isValidOptString(data, 'welcomeBody', 300) &&
+        isValidOptString(data, 'replyHint', 100) &&
+        data.extraAgentsCount is number && data.extraAgentsCount >= 0 && data.extraAgentsCount <= 999 &&
+        data.primaryColor is string && data.primaryColor.size() >= 4 && data.primaryColor.size() <= 20 &&
+        data.isOnline is bool &&
+        data.updatedAt is timestamp;
+    }
+
     // ------------------------------------------------------------------
     // /admins/{adminUid}
     // ------------------------------------------------------------------
@@ -306,6 +380,65 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create, update: if isAdmin() && isValidId(settingId) && isValidAppSettings(incoming()) && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // ------------------------------------------------------------------
+    // /liveChats/{sessionId} (Admin-listed inbox; capability-ID visitor access)
+    // ------------------------------------------------------------------
+    match /liveChats/{sessionId} {
+      allow get: if isValidSessionId(sessionId);
+      allow list: if isAdmin();
+      allow create: if isValidSessionId(sessionId) &&
+        isValidLiveChatSession(incoming(), sessionId) &&
+        incoming().status == 'open' &&
+        incoming().unreadByAdmin <= 1 &&
+        incoming().unreadByVisitor == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidSessionId(sessionId) &&
+        isValidLiveChatSession(incoming(), sessionId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'lastMessage', 'lastSender', 'unreadByAdmin', 'unreadByVisitor',
+            'agentTyping', 'topic', 'visitorName', 'visitorContact', 'updatedAt'
+          ])) ||
+          (incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessage', 'lastSender', 'unreadByAdmin', 'unreadByVisitor',
+              'visitorTyping', 'topic', 'visitorContact', 'visitorName', 'updatedAt'
+            ]))
+        );
+      allow delete: if isAdmin() && isValidSessionId(sessionId);
+
+      // ----------------------------------------------------------------
+      // /liveChats/{sessionId}/messages/{messageId} (Immutable messages)
+      // ----------------------------------------------------------------
+      match /messages/{messageId} {
+        allow get: if isValidSessionId(sessionId) && isValidId(messageId);
+        allow list: if isAdmin() || (isValidSessionId(sessionId) && resource.data.sessionId == sessionId);
+        allow create: if isValidSessionId(sessionId) && isValidId(messageId) &&
+          isValidLiveChatMessage(incoming(), sessionId, messageId) &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/liveChats/$(sessionId)) && (
+            isAdmin() || incoming().sender in ['visitor', 'system']
+          );
+        allow update: if false;
+        allow delete: if isAdmin() && isValidSessionId(sessionId) && isValidId(messageId);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // /liveChatSettings/{configId} (Public widget branding, admin writes)
+    // ------------------------------------------------------------------
+    match /liveChatSettings/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(configId) &&
+        isValidLiveChatSettings(incoming(), configId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
     }
   }
 }

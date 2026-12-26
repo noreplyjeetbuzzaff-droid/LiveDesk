@@ -121,6 +121,64 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["formId", "telegramEnabled", "telegramBotToken", "telegramChatId", "updatedAt"]
+    },
+    "LiveChatSession": {
+      "title": "LiveChatSession",
+      "description": "Real-time customer care live chat conversation session between a visitor and admin agents.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "formId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "formTitle": { "type": "string", "maxLength": 180 },
+        "visitorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "visitorContact": { "type": "string", "maxLength": 120 },
+        "topic": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["open", "pending", "resolved"] },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "lastSender": { "type": "string", "enum": ["visitor", "agent", "system"] },
+        "unreadByAdmin": { "type": "number" },
+        "unreadByVisitor": { "type": "number" },
+        "visitorTyping": { "type": "boolean" },
+        "agentTyping": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "formTitle", "visitorName", "status", "lastMessage", "lastSender", "unreadByAdmin", "unreadByVisitor", "createdAt", "updatedAt"]
+    },
+    "LiveChatMessage": {
+      "title": "LiveChatMessage",
+      "description": "Individual immutable message inside a live chat session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sender": { "type": "string", "enum": ["visitor", "agent", "system"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "messageType": { "type": "string", "enum": ["text", "btn", "image", "checklist"] },
+        "imageDataUrl": { "type": "string", "maxLength": 160000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "sender", "senderName", "text", "messageType", "createdAt"]
+    },
+    "LiveChatSettings": {
+      "title": "LiveChatSettings",
+      "description": "Public branding and greeting configuration for the LiveDesk-style live chat widget.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brandTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "agentLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "welcomeHeading": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "welcomeSubtitle": { "type": "string", "maxLength": 200 },
+        "welcomeBody": { "type": "string", "maxLength": 300 },
+        "replyHint": { "type": "string", "maxLength": 100 },
+        "extraAgentsCount": { "type": "number" },
+        "primaryColor": { "type": "string", "maxLength": 20 },
+        "isOnline": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "brandTitle", "agentLabel", "welcomeHeading", "extraAgentsCount", "primaryColor", "isOnline", "updatedAt"]
     }
   },
   "firestore": {
@@ -151,6 +209,18 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Admin-only application preferences and master Google Sheet config."
+    },
+    "/liveChats/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveChatSession" },
+      "description": "Real-time customer care chat sessions. Listed strictly by admins; visitors access only their unguessable sessionId."
+    },
+    "/liveChats/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/LiveChatMessage" },
+      "description": "Immutable real-time chat messages belonging to a live chat session."
+    },
+    "/liveChatSettings/{configId}": {
+      "schema": { "$ref": "#/entities/LiveChatSettings" },
+      "description": "Live chat widget branding and greeting config readable publicly and writable by admins only."
     }
   }
 }

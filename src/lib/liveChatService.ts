@@ -1,0 +1,456 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type {
+  LiveChatMessage,
+  LiveChatMessageType,
+  LiveChatSender,
+  LiveChatSession,
+  LiveChatSettings,
+  LiveChatStatus,
+} from '../types/form';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { generateSafeSlug, sanitizeId } from './validation';
+
+export const LIVE_CHAT_CONFIG_ID = 'default';
+
+export const DEFAULT_LIVE_CHAT_SETTINGS: LiveChatSettings = {
+  id: LIVE_CHAT_CONFIG_ID,
+  brandTitle: 'Cv666',
+  agentLabel: 'Cv666 Live Agent',
+  welcomeHeading: 'Cv666 -এ আপনাকে স্বাগতম',
+  welcomeSubtitle: 'CV666-এ শুরু হলো পুরস্কারের ঝড়!',
+  welcomeBody: 'হ্যালো, আমি আপনাকে সেবা করতে খুব খুশি। আমি কীভাবে আপনাকে সাহায্য করতে পারি?',
+  replyHint: 'Typically replies in a few minutes',
+  extraAgentsCount: 29,
+  primaryColor: '#6366F1',
+  isOnline: true,
+};
+
+export const ADMIN_QUICK_REPLIES: Array<{
+  id: string;
+  label: string;
+  messageType: LiveChatMessageType;
+  text: string;
+}> = [
+  {
+    id: 'qr_welcome',
+    label: 'স্বাগতম',
+    messageType: 'text',
+    text: 'হ্যালো! অনলাইন কাস্টমার সার্ভিসে আপনাকে স্বাগতম। আপনার সমস্যাটি বিস্তারিত লিখুন, আমি এখনই সহায়তা করছি।',
+  },
+  {
+    id: 'qr_pass_verify',
+    label: 'পাসওয়ার্ড যাচাই',
+    messageType: 'checklist',
+    text: [
+      'হ্যালো, আপনার অ্যাকাউন্টের নিরাপত্তা নিশ্চিত করার জন্য, অনুগ্রহ করে যাচাইয়ের উদ্দেশ্যে নিচের তথ্যগুলো প্রদান করুন:',
+      '',
+      '1. লিঙ্ক করা মোবাইল নম্বর / লিঙ্ক করা ইমেইল ঠিকানা',
+      '2. অ্যাকাউন্টের সাথে লিঙ্ক করা নাম',
+      '3. সর্বশেষ ডিপোজিটের স্ক্রিনশট',
+      '4. সর্বশেষ লিঙ্ক করা ওয়ালেট নম্বরের APP স্ক্রিনশট (স্ক্রিনশটে সম্পূর্ণ ওয়ালেট নম্বর স্পষ্টভাবে দেখা যেতে হবে)',
+    ].join('\n'),
+  },
+  {
+    id: 'qr_deposit',
+    label: 'ডিপোজিট তথ্য',
+    messageType: 'text',
+    text: 'ডিপোজিট যাচাইয়ের জন্য অনুগ্রহ করে আপনার গেম আইডি, ট্রানজেকশন আইডি (TrxID), টাকার পরিমাণ এবং পেমেন্টের স্ক্রিনশট পাঠান।',
+  },
+  {
+    id: 'qr_withdraw',
+    label: 'উইথড্রয়াল তথ্য',
+    messageType: 'text',
+    text: 'উইথড্রয়াল যাচাইয়ের জন্য আপনার অ্যাকাউন্ট আইডি, ওয়ালেট নম্বর, উত্তোলনের পরিমাণ এবং সর্বশেষ স্ট্যাটাসের স্ক্রিনশট দিন।',
+  },
+  {
+    id: 'qr_screenshot',
+    label: 'স্ক্রিনশট চাই',
+    messageType: 'text',
+    text: 'অনুগ্রহ করে সমস্যাটির একটি স্পষ্ট স্ক্রিনশট পাঠান যাতে আমরা দ্রুত সমাধান করতে পারি।',
+  },
+  {
+    id: 'qr_done',
+    label: 'সমাধান / ধন্যবাদ',
+    messageType: 'text',
+    text: 'আপনার অনুরোধটি সফলভাবে গ্রহণ করা হয়েছে। আর কোনো সহায়তার প্রয়োজন হলে আমাদের নির্দ্বিধায় জানান। ধন্যবাদ!',
+  },
+];
+
+export const LIVE_CHAT_STORAGE_KEY = 'formflow_livechat_session_id';
+
+export function generateChatSessionId(): string {
+  return `chat_${Date.now()}_${generateSafeSlug(16)}`;
+}
+
+export function generateMessageId(): string {
+  return `msg_${Date.now()}_${generateSafeSlug(8)}`;
+}
+
+export function getSavedVisitorSessionId(scopeKey = 'standalone'): string | null {
+  try {
+    const val = localStorage.getItem(`${LIVE_CHAT_STORAGE_KEY}_${scopeKey}`);
+    if (val && /^[a-zA-Z0-9_\-]{16,128}$/.test(val)) return val;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveVisitorSessionId(sessionId: string, scopeKey = 'standalone'): void {
+  try {
+    localStorage.setItem(`${LIVE_CHAT_STORAGE_KEY}_${scopeKey}`, sessionId);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearVisitorSessionId(scopeKey = 'standalone'): void {
+  try {
+    localStorage.removeItem(`${LIVE_CHAT_STORAGE_KEY}_${scopeKey}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function formatChatTimeShort(value: any): string {
+  try {
+    const date = value?.toDate ? value.toDate() : value instanceof Date ? value : new Date();
+    return new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(date);
+  } catch {
+    return '';
+  }
+}
+
+export function formatChatDateLabel(value: any): string {
+  try {
+    const date = value?.toDate ? value.toDate() : value instanceof Date ? value : new Date();
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(date);
+  } catch {
+    return new Date().toLocaleDateString();
+  }
+}
+
+// ------------------------------------------------------------------
+// Branding / Settings
+// ------------------------------------------------------------------
+export async function fetchLiveChatSettings(): Promise<LiveChatSettings> {
+  const path = `liveChatSettings/${LIVE_CHAT_CONFIG_ID}`;
+  try {
+    const snap = await getDoc(doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID));
+    if (!snap.exists()) return DEFAULT_LIVE_CHAT_SETTINGS;
+    return {
+      ...DEFAULT_LIVE_CHAT_SETTINGS,
+      ...(snap.data() as Partial<LiveChatSettings>),
+      id: LIVE_CHAT_CONFIG_ID,
+    };
+  } catch {
+    return DEFAULT_LIVE_CHAT_SETTINGS;
+  }
+}
+
+export async function saveLiveChatSettings(settings: Omit<LiveChatSettings, 'id' | 'updatedAt'>): Promise<void> {
+  const path = `liveChatSettings/${LIVE_CHAT_CONFIG_ID}`;
+  try {
+    await setDoc(doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID), {
+      id: LIVE_CHAT_CONFIG_ID,
+      brandTitle: (settings.brandTitle || 'Cv666').trim().slice(0, 80),
+      agentLabel: (settings.agentLabel || 'Live Agent').trim().slice(0, 80),
+      welcomeHeading: (settings.welcomeHeading || 'স্বাগতম').trim().slice(0, 140),
+      welcomeSubtitle: (settings.welcomeSubtitle || '').trim().slice(0, 200),
+      welcomeBody: (settings.welcomeBody || '').trim().slice(0, 300),
+      replyHint: (settings.replyHint || '').trim().slice(0, 100),
+      extraAgentsCount: Math.max(0, Math.min(999, Math.round(Number(settings.extraAgentsCount) || 0))),
+      primaryColor: (settings.primaryColor || '#6366F1').trim().slice(0, 20),
+      isOnline: Boolean(settings.isOnline),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// ------------------------------------------------------------------
+// Sessions (Create / Subscribe / Status / Delete)
+// ------------------------------------------------------------------
+export async function createLiveChatSession(params: {
+  sessionId?: string;
+  formId?: string;
+  formTitle: string;
+  visitorName: string;
+  visitorContact?: string;
+  topic?: string;
+  initialMessage: string;
+}): Promise<string> {
+  const sessionId = params.sessionId && params.sessionId.length >= 16
+    ? sanitizeId(params.sessionId, 'chat_fallback_0001')
+    : generateChatSessionId();
+  const path = `liveChats/${sessionId}`;
+  const cleanMsg = params.initialMessage.trim().slice(0, 500) || 'নতুন চ্যাট শুরু হয়েছে';
+  const msgId = generateMessageId();
+
+  try {
+    const batch = writeBatch(db);
+    const sessionRef = doc(db, 'liveChats', sessionId);
+    const sessionPayload: Record<string, any> = {
+      id: sessionId,
+      formTitle: (params.formTitle || 'লাইভ সাপোর্ট চ্যাট').trim().slice(0, 180),
+      visitorName: (params.visitorName || 'ভিজিটর').trim().slice(0, 100),
+      visitorContact: (params.visitorContact || '').trim().slice(0, 120),
+      topic: (params.topic || 'অনলাইন কাস্টমার সার্ভিস').trim().slice(0, 120),
+      status: 'open',
+      lastMessage: cleanMsg,
+      lastSender: 'visitor',
+      unreadByAdmin: 1,
+      unreadByVisitor: 0,
+      visitorTyping: false,
+      agentTyping: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.formId && /^[a-zA-Z0-9_\-]+$/.test(params.formId)) {
+      sessionPayload.formId = params.formId;
+    }
+
+    batch.set(sessionRef, sessionPayload);
+
+    const msgRef = doc(db, 'liveChats', sessionId, 'messages', msgId);
+    batch.set(msgRef, {
+      id: msgId,
+      sessionId,
+      sender: 'visitor',
+      senderName: sessionPayload.visitorName,
+      text: params.initialMessage.trim().slice(0, 2000) || 'hi',
+      messageType: 'text',
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return sessionId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeAdminLiveChats(
+  onUpdate: (sessions: LiveChatSession[]) => void,
+  onError?: (err: unknown) => void,
+  maxRows = 50,
+): Unsubscribe {
+  const path = 'liveChats';
+  const q = query(
+    collection(db, path),
+    orderBy('updatedAt', 'desc'),
+    limit(maxRows),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => d.data() as LiveChatSession);
+      onUpdate(items);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+export function subscribeLiveChatSession(
+  sessionId: string,
+  onUpdate: (session: LiveChatSession | null) => void,
+  onError?: (err: unknown) => void,
+): Unsubscribe {
+  const path = `liveChats/${sessionId}`;
+  return onSnapshot(
+    doc(db, 'liveChats', sessionId),
+    (snap) => {
+      onUpdate(snap.exists() ? (snap.data() as LiveChatSession) : null);
+    },
+    (error) => {
+      if (onError) onError(error);
+    },
+  );
+}
+
+export function subscribeLiveChatMessages(
+  sessionId: string,
+  onUpdate: (messages: LiveChatMessage[]) => void,
+  onError?: (err: unknown) => void,
+  maxRows = 120,
+): Unsubscribe {
+  const path = `liveChats/${sessionId}/messages`;
+  // Include explicit where('sessionId', '==', sessionId) to satisfy Enterprise security rule checks
+  const q = query(
+    collection(db, 'liveChats', sessionId, 'messages'),
+    where('sessionId', '==', sessionId),
+    orderBy('createdAt', 'asc'),
+    limit(maxRows),
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs.map((d) => d.data() as LiveChatMessage);
+      onUpdate(items);
+    },
+    (error) => {
+      if (onError) onError(error);
+    },
+  );
+}
+
+export async function sendLiveChatMessage(params: {
+  sessionId: string;
+  sender: LiveChatSender;
+  senderName: string;
+  text: string;
+  messageType?: LiveChatMessageType;
+  imageDataUrl?: string;
+  topic?: string;
+  updateSessionUnread?: boolean;
+}): Promise<string> {
+  const { sessionId, sender } = params;
+  const msgId = generateMessageId();
+  const path = `liveChats/${sessionId}/messages/${msgId}`;
+  const cleanText = params.text.trim().slice(0, 2000) || (params.imageDataUrl ? 'স্ক্রিনশট পাঠানো হয়েছে' : '');
+
+  try {
+    const batch = writeBatch(db);
+    const msgRef = doc(db, 'liveChats', sessionId, 'messages', msgId);
+    const msgPayload: Record<string, any> = {
+      id: msgId,
+      sessionId,
+      sender,
+      senderName: (params.senderName || (sender === 'agent' ? 'Live Agent' : 'ভিজিটর')).trim().slice(0, 100),
+      text: cleanText,
+      messageType: params.messageType || (params.imageDataUrl ? 'image' : 'text'),
+      createdAt: serverTimestamp(),
+    };
+    if (params.imageDataUrl && params.imageDataUrl.length <= 160000) {
+      msgPayload.imageDataUrl = params.imageDataUrl;
+    }
+    batch.set(msgRef, msgPayload);
+
+    const sessionRef = doc(db, 'liveChats', sessionId);
+    const sessionUpdate: Record<string, any> = {
+      lastMessage: cleanText.slice(0, 500),
+      lastSender: sender,
+      updatedAt: serverTimestamp(),
+    };
+    if (params.topic) {
+      sessionUpdate.topic = params.topic.trim().slice(0, 120);
+    }
+    if (params.updateSessionUnread !== false) {
+      if (sender === 'visitor') {
+        sessionUpdate.unreadByAdmin = increment(1);
+        sessionUpdate.visitorTyping = false;
+      } else if (sender === 'agent') {
+        sessionUpdate.unreadByVisitor = increment(1);
+        sessionUpdate.unreadByAdmin = 0;
+        sessionUpdate.agentTyping = false;
+      }
+    }
+    batch.update(sessionRef, sessionUpdate);
+
+    await batch.commit();
+    return msgId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function markChatReadByAdmin(sessionId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'liveChats', sessionId), {
+      unreadByAdmin: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function markChatReadByVisitor(sessionId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'liveChats', sessionId), {
+      unreadByVisitor: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function updateLiveChatStatus(sessionId: string, status: LiveChatStatus): Promise<void> {
+  const path = `liveChats/${sessionId}`;
+  try {
+    await updateDoc(doc(db, 'liveChats', sessionId), {
+      status,
+      unreadByAdmin: 0,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function setLiveChatTyping(
+  sessionId: string,
+  role: 'visitor' | 'agent',
+  isTyping: boolean,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'liveChats', sessionId), {
+      ...(role === 'visitor' ? { visitorTyping: isTyping } : { agentTyping: isTyping }),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal typing indicator error
+  }
+}
+
+export async function deleteLiveChatSession(sessionId: string): Promise<void> {
+  const path = `liveChats/${sessionId}`;
+  try {
+    const msgsSnap = await getDocs(
+      query(collection(db, 'liveChats', sessionId, 'messages'), limit(200)),
+    );
+    const batch = writeBatch(db);
+    for (const d of msgsSnap.docs) {
+      batch.delete(d.ref);
+    }
+    batch.delete(doc(db, 'liveChats', sessionId));
+    await batch.commit();
+  } catch (error) {
+    // fallback direct session delete
+    try {
+      await deleteDoc(doc(db, 'liveChats', sessionId));
+    } catch {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+}

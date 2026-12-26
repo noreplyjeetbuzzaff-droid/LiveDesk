@@ -1,0 +1,906 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Globe,
+  Loader2,
+  MessageCircle,
+  RotateCcw,
+  Send,
+  Share2,
+  Smile,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  clearVisitorSessionId,
+  createLiveChatSession,
+  DEFAULT_LIVE_CHAT_SETTINGS,
+  fetchLiveChatSettings,
+  formatChatDateLabel,
+  formatChatTimeShort,
+  getSavedVisitorSessionId,
+  markChatReadByVisitor,
+  saveVisitorSessionId,
+  sendLiveChatMessage,
+  setLiveChatTyping,
+  subscribeLiveChatMessages,
+  subscribeLiveChatSession,
+} from '../lib/liveChatService';
+import { compressImageToDataUrl } from '../lib/validation';
+import type {
+  LiveChatMessage,
+  LiveChatSession,
+  LiveChatSettings,
+} from '../types/form';
+
+interface LiveChatWidgetViewProps {
+  scopeKey?: string;
+  formId?: string;
+  formTitle?: string;
+  onClose?: () => void;
+}
+
+type WidgetScreen = 'welcome' | 'prechat' | 'chat';
+
+type QuickNodeId =
+  | 'root'
+  | 'open_acc'
+  | 'add_wallet'
+  | 'acc_info'
+  | 'promotion'
+  | 'online_service'
+  | 'forgot_password'
+  | 'login_password'
+  | 'withdraw_password'
+  | 'deposit_issue'
+  | 'withdraw_issue'
+  | 'maintenance'
+  | 'promo_issue'
+  | 'acc_verify'
+  | 'others';
+
+interface QuickBtn {
+  id: string;
+  label: string;
+  next: QuickNodeId;
+  inline?: boolean;
+}
+
+const EMOJI_LIST = ['👋', '😊', '🙏', '✅', '👍', '❤️', '🔥', '🎉', '😢', '⚠️', '📌', '📸'];
+
+function getMenuReply(brand: string, node: QuickNodeId): { text: string; buttons?: QuickBtn[] } {
+  switch (node) {
+    case 'root':
+      return {
+        text: `🎰 -${brand}- অনলাইন কাস্টমার সার্ভিসে আপনাকে স্বাগতম!\nআমরা আপনাকে কীভাবে সহায়তা করতে পারি?`,
+        buttons: [
+          { id: 'b_open', label: 'কীভাবে অ্যাকাউন্ট খুলবেন (Open Acc)', next: 'open_acc' },
+          { id: 'b_wallet', label: 'কীভাবে একটি ই-ওয়ালেট যোগ করবেন (Add Wallet)', next: 'add_wallet' },
+          { id: 'b_info', label: 'অ্যাকাউন্টের তথ্য পূরণ করুন (Acc Info)', next: 'acc_info' },
+          { id: 'b_promo', label: '🎁 প্রচারমূলক কর্মসূচি 🎁 (Promotion)', next: 'promotion' },
+          { id: 'b_online', label: '🙋‍♀️ অনলাইন পরিষেবা 🙋‍♀️', next: 'online_service' },
+        ],
+      };
+    case 'online_service':
+      return {
+        text: 'দয়া করে আপনার প্রয়োজনীয় সহায়তার বিষয়টি নির্বাচন করুন।',
+        buttons: [
+          { id: 's_pass', label: 'পাসওয়ার্ড ভুলে গেছি (Password)', next: 'forgot_password' },
+          { id: 's_dep', label: 'ডিপোজিট সংক্রান্ত সমস্যা (Deposit)', next: 'deposit_issue' },
+          { id: 's_wd', label: 'উত্তোলন সম্পর্কিত সমস্যা (Withdraw)', next: 'withdraw_issue' },
+          { id: 's_mnt', label: 'গেম রক্ষণাবেক্ষণ (Maintenance)', next: 'maintenance' },
+          { id: 's_pr', label: 'ইভেন্ট সংক্রান্ত সমস্যা (Promo)', next: 'promo_issue' },
+          { id: 's_acc', label: 'অ্যাকাউন্ট নিবন্ধন ও যাচাইকরণ (Acc)', next: 'acc_verify' },
+          { id: 's_oth', label: 'অন্যান্য বিষয় (Others)', next: 'others' },
+        ],
+      };
+    case 'forgot_password':
+      return {
+        text: 'হ্যালো, আপনাকে দ্রুত সহায়তা করতে, অনুগ্রহ করে আপনার গেম অ্যাকাউন্টটি দিন।\nআপনি কি [লগইন পাসওয়ার্ড] ভুলে গেছেন নাকি [উইথড্রয়াল পাসওয়ার্ড]?\nযদি সুবিধা হয়, তাহলে আমাদের জানান, আমি এখনই আপনাকে সহায়তা করব।',
+        buttons: [
+          { id: 'p_login', label: 'লগইন পাসওয়ার্ড', next: 'login_password', inline: true },
+          { id: 'p_wd', label: 'উইথড্রয়াল পাসওয়ার্ড', next: 'withdraw_password', inline: true },
+        ],
+      };
+    case 'login_password':
+      return {
+        text: [
+          'হ্যালো, আপনার অ্যাকাউন্টের নিরাপত্তা নিশ্চিত করার জন্য, অনুগ্রহ করে যাচাইয়ের উদ্দেশ্যে নিচের তথ্যগুলো প্রদান করুন:',
+          '',
+          '1. গেম অ্যাকাউন্ট / ইউজারনেম',
+          '2. লিঙ্ক করা মোবাইল নম্বর অথবা ইমেইল ঠিকানা',
+          '3. অ্যাকাউন্টের সাথে লিঙ্ক করা পূর্ণ নাম',
+          '4. সর্বশেষ ডিপোজিটের স্ক্রিনশট',
+        ].join('\n'),
+      };
+    case 'withdraw_password':
+      return {
+        text: [
+          'হ্যালো, আপনার অ্যাকাউন্টের নিরাপত্তা নিশ্চিত করার জন্য, অনুগ্রহ করে যাচাইয়ের উদ্দেশ্যে নিচের তথ্যগুলো প্রদান করুন:',
+          '',
+          '1. লিঙ্ক করা মোবাইল নম্বর / লিঙ্ক করা ইমেইল ঠিকানা',
+          '2. অ্যাকাউন্টের সাথে লিঙ্ক করা নাম',
+          '3. সর্বশেষ ডিপোজিটের স্ক্রিনশট',
+          '4. সর্বশেষ লিঙ্ক করা ওয়ালেট নম্বরের APP স্ক্রিনশট (স্ক্রিনশটে সম্পূর্ণ ওয়ালেট নম্বর স্পষ্টভাবে দেখা যেতে হবে)',
+        ].join('\n'),
+      };
+    case 'deposit_issue':
+      return {
+        text: 'ডিপোজিট সমস্যার দ্রুত সমাধানের জন্য আপনার গেম আইডি, ট্রানজেকশন আইডি (TrxID), টাকার পরিমাণ এবং পেমেন্টের স্ক্রিনশট এখানে পাঠান। আমাদের লাইভ এজেন্ট দ্রুত উত্তর দেবেন।',
+      };
+    case 'withdraw_issue':
+      return {
+        text: 'উইথড্রয়াল সমস্যার জন্য আপনার গেম আইডি, ওয়ালেট নম্বর, উত্তোলনের পরিমাণ এবং স্ট্যাটাসের স্ক্রিনশট পাঠান। আমাদের এজেন্ট যাচাই করে জানাচ্ছেন।',
+      };
+    case 'open_acc':
+      return {
+        text: 'নতুন অ্যাকাউন্ট খুলতে মোবাইল নম্বর, ইউজারনেম এবং একটি শক্তিশালী পাসওয়ার্ড দিয়ে নিবন্ধন সম্পন্ন করুন। কোনো সমস্যা হলে এখানে মেসেজ লিখুন।',
+      };
+    case 'add_wallet':
+      return {
+        text: 'ই-ওয়ালেট যোগ করতে আপনার প্রোফাইল থেকে Wallet অপশনে গিয়ে বিকাশ/নগদ/রকেট নম্বর যুক্ত করে সেভ করুন। সহায়তা লাগলে এজেন্টকে মেসেজ দিন।',
+      };
+    case 'acc_info':
+      return {
+        text: 'অনুগ্রহ করে আপনার গেম আইডি, পূর্ণ নাম ও লিঙ্ক করা মোবাইল নম্বরটি মেসেজ করে পাঠান।',
+      };
+    case 'promotion':
+      return {
+        text: 'চলমান বোনাস ও প্রমোশন সম্পর্কে জানতে বা ক্লেইম করতে আপনার গেম আইডি এবং ইভেন্টের নাম লিখে পাঠান।',
+      };
+    case 'maintenance':
+      return {
+        text: 'কোন গেম বা সার্ভারে সমস্যা হচ্ছে তার নাম ও একটি স্ক্রিনশট দিন। আমরা এখনই চেক করে জানাচ্ছি।',
+      };
+    case 'promo_issue':
+      return {
+        text: 'ইভেন্ট/বোনাস সমস্যার জন্য আপনার গেম আইডি এবং প্রমোশন স্ক্রিনশট দিন।',
+      };
+    case 'acc_verify':
+      return {
+        text: 'অ্যাকাউন্ট ভেরিফিকেশনের জন্য আপনার ইউজারনেম, পূর্ণ নাম এবং লিঙ্ক করা মোবাইল নম্বর/ইমেইল পাঠান।',
+      };
+    case 'others':
+    default:
+      return {
+        text: 'আপনার সমস্যাটি বিস্তারিত লিখে পাঠান অথবা স্ক্রিনশট আপলোড করুন। আমাদের লাইভ এজেন্ট দ্রুত আপনাকে সহায়তা করবেন।',
+      };
+  }
+}
+
+export function LiveChatWidgetView({
+  scopeKey = 'standalone',
+  formId,
+  formTitle = 'লাইভ সাপোর্ট চ্যাট',
+  onClose,
+}: LiveChatWidgetViewProps) {
+  const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
+  const [screen, setScreen] = useState<WidgetScreen>('welcome');
+
+  const [sessionId, setSessionId] = useState<string | null>(() => getSavedVisitorSessionId(scopeKey));
+  const [sessionData, setSessionData] = useState<LiveChatSession | null>(null);
+  const [messages, setMessages] = useState<LiveChatMessage[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const [prechatName, setPrechatName] = useState('');
+  const [prechatContact, setPrechatContact] = useState('');
+  const [prechatMessage, setPrechatMessage] = useState('');
+  const [prechatError, setPrechatError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+
+  const [composerText, setComposerText] = useState('');
+  const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [botTyping, setBotTyping] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [activeButtons, setActiveButtons] = useState<QuickBtn[] | null>(null);
+  const [buttonsForMessageId, setButtonsForMessageId] = useState<string | null>(null);
+
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
+  const lastTypingSentRef = useRef(false);
+
+  // Load branding config
+  useEffect(() => {
+    let alive = true;
+    fetchLiveChatSettings().then((cfg) => {
+      if (alive) setSettings(cfg);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Subscribe to active session + messages in real time
+  useEffect(() => {
+    if (!sessionId) return;
+    setLoadingHistory(true);
+    const unsubSession = subscribeLiveChatSession(
+      sessionId,
+      (sess) => {
+        if (!sess) {
+          // Session was deleted by admin — allow starting fresh
+          clearVisitorSessionId(scopeKey);
+          setSessionId(null);
+          setSessionData(null);
+          setMessages([]);
+          setScreen('welcome');
+          setLoadingHistory(false);
+          return;
+        }
+        setSessionData(sess);
+        setScreen('chat');
+        if (sess.unreadByVisitor > 0) markChatReadByVisitor(sessionId);
+      },
+      () => {
+        setLoadingHistory(false);
+      },
+    );
+    const unsubMsgs = subscribeLiveChatMessages(
+      sessionId,
+      (list) => {
+        setMessages(list);
+        setLoadingHistory(false);
+      },
+      () => {
+        setLoadingHistory(false);
+      },
+      120,
+    );
+    return () => {
+      unsubSession();
+      unsubMsgs();
+    };
+  }, [sessionId, scopeKey]);
+
+  useEffect(() => {
+    if (screen === 'chat') {
+      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [messages, botTyping, sessionData?.agentTyping, screen]);
+
+  const accent = settings.primaryColor || '#6366F1';
+  const brand = settings.brandTitle || 'Cv666';
+
+  const dateLabel = useMemo(() => {
+    if (sessionData?.createdAt) return formatChatDateLabel(sessionData.createdAt);
+    return formatChatDateLabel(new Date());
+  }, [sessionData?.createdAt]);
+
+  const handleCopy = async (txt: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      setCopiedId(key);
+      window.setTimeout(() => setCopiedId(null), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const pushMenuSystemMessage = async (sid: string, nodeId: QuickNodeId, delayMs = 450) => {
+    setBotTyping(true);
+    setActiveButtons(null);
+    window.setTimeout(async () => {
+      const reply = getMenuReply(brand, nodeId);
+      try {
+        const msgId = await sendLiveChatMessage({
+          sessionId: sid,
+          sender: 'system',
+          senderName: settings.agentLabel || `${brand} Live Agent`,
+          text: reply.text,
+          messageType: nodeId === 'login_password' || nodeId === 'withdraw_password' ? 'checklist' : 'text',
+          updateSessionUnread: false,
+        });
+        if (reply.buttons && reply.buttons.length > 0) {
+          setActiveButtons(reply.buttons);
+          setButtonsForMessageId(msgId);
+        }
+      } catch {
+        // non-fatal
+      } finally {
+        setBotTyping(false);
+      }
+    }, delayMs);
+  };
+
+  const handleStartConversation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const msg = prechatMessage.trim();
+    if (!msg) {
+      setPrechatError('অনুগ্রহ করে আপনার বার্তাটি লিখুন।');
+      return;
+    }
+    setPrechatError(null);
+    setStarting(true);
+    try {
+      const visitorName = prechatName.trim() || prechatContact.trim() || 'কাস্টমার';
+      const newSid = await createLiveChatSession({
+        formId,
+        formTitle,
+        visitorName,
+        visitorContact: prechatContact.trim(),
+        topic: 'অনলাইন কাস্টমার সার্ভিস',
+        initialMessage: msg,
+      });
+      saveVisitorSessionId(newSid, scopeKey);
+      setSessionId(newSid);
+      setScreen('chat');
+      setPrechatMessage('');
+      await pushMenuSystemMessage(newSid, 'root', 450);
+    } catch {
+      setPrechatError('চ্যাট শুরু করা যায়নি। দয়া করে আবার চেষ্টা করুন।');
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const handleQuickButtonClick = async (btn: QuickBtn) => {
+    if (!sessionId || sending || botTyping) return;
+    setSending(true);
+    setActiveButtons(null);
+    setButtonsForMessageId(null);
+    try {
+      await sendLiveChatMessage({
+        sessionId,
+        sender: 'visitor',
+        senderName: sessionData?.visitorName || 'কাস্টমার',
+        text: btn.label,
+        messageType: 'btn',
+        topic: btn.label,
+      });
+      await pushMenuSystemMessage(sessionId, btn.next, 480);
+    } catch {
+      setErrorMsg('বার্তা পাঠানো যায়নি।');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleComposerChange = (val: string) => {
+    setComposerText(val);
+    if (!sessionId) return;
+    if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    const hasText = val.trim().length > 0;
+    if (hasText && !lastTypingSentRef.current) {
+      lastTypingSentRef.current = true;
+      setLiveChatTyping(sessionId, 'visitor', true);
+    }
+    typingTimerRef.current = window.setTimeout(() => {
+      if (lastTypingSentRef.current && sessionId) {
+        lastTypingSentRef.current = false;
+        setLiveChatTyping(sessionId, 'visitor', false);
+      }
+    }, 2500);
+  };
+
+  const handleSendMessage = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!sessionId || sending) return;
+    const text = composerText.trim();
+    const img = pendingImageDataUrl;
+    if (!text && !img) return;
+
+    setSending(true);
+    setShowEmoji(false);
+    setErrorMsg(null);
+    try {
+      await sendLiveChatMessage({
+        sessionId,
+        sender: 'visitor',
+        senderName: sessionData?.visitorName || 'কাস্টমার',
+        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        messageType: img ? 'image' : 'text',
+        ...(img ? { imageDataUrl: img } : {}),
+      });
+      setComposerText('');
+      setPendingImageDataUrl(null);
+      lastTypingSentRef.current = false;
+    } catch {
+      setErrorMsg('মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handlePickImage = async (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('অনুগ্রহ করে একটি ছবি (JPG/PNG) নির্বাচন করুন।');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg('ছবির সাইজ সর্বোচ্চ 5 MB হতে পারবে।');
+      return;
+    }
+    setErrorMsg(null);
+    const compressed = await compressImageToDataUrl(file, 640, 0.65);
+    if (!compressed) {
+      setErrorMsg('ছবিটি কমপ্রেস করা যায়নি, অনুগ্রহ করে ছোট ছবি নির্বাচন করুন।');
+      return;
+    }
+    setPendingImageDataUrl(compressed);
+  };
+
+  const handleRestartChat = () => {
+    clearVisitorSessionId(scopeKey);
+    setSessionId(null);
+    setSessionData(null);
+    setMessages([]);
+    setActiveButtons(null);
+    setButtonsForMessageId(null);
+    setPendingImageDataUrl(null);
+    setComposerText('');
+    setErrorMsg(null);
+    setScreen('welcome');
+  };
+
+  const handleHeaderClose = () => {
+    if (onClose) onClose();
+    else handleRestartChat();
+  };
+
+  return (
+    <div className="min-h-[100dvh] w-full flex flex-col bg-slate-100 items-center justify-center sm:p-4">
+      <div className="w-full sm:max-w-[420px] min-h-[100dvh] sm:min-h-[680px] sm:max-h-[820px] sm:h-[88vh] bg-white sm:rounded-2xl sm:shadow-[0_20px_60px_rgba(15,23,42,0.14)] overflow-hidden flex flex-col">
+        {/* SCREEN 1: WELCOME HERO */}
+        {screen === 'welcome' && (
+          <div
+            className="flex-1 flex flex-col justify-between p-6 text-white relative"
+            style={{
+              background: `linear-gradient(168deg, ${accent} 0%, #9E97FF 42%, #F3F4FF 78%, #FFFFFF 100%)`,
+            }}
+          >
+            <div className="space-y-8">
+              <div className="flex items-center justify-between">
+                <div className="w-11 h-11 rounded-xl bg-[#2596FF] flex items-center justify-center shadow-md">
+                  <Globe className="w-6 h-6 text-white" />
+                </div>
+                <div className="flex items-center -space-x-2">
+                  <span className="w-9 h-9 rounded-full bg-rose-200 border-2 border-white flex items-center justify-center text-xs font-bold text-rose-800 relative">
+                    A
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-slate-300 border border-white" />
+                  </span>
+                  <span className="w-9 h-9 rounded-full bg-sky-200 border-2 border-white flex items-center justify-center text-xs font-bold text-sky-800 relative">
+                    R
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white" />
+                  </span>
+                  <span className="w-9 h-9 rounded-full bg-emerald-600 border-2 border-white flex items-center justify-center text-xs font-bold text-white relative">
+                    S
+                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-slate-300 border border-white" />
+                  </span>
+                  <span className="w-9 h-9 rounded-full bg-white/95 border-2 border-white flex items-center justify-center text-[11px] font-bold text-slate-700 tabular-nums shadow-sm">
+                    +{settings.extraAgentsCount}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-2">
+                <h1 className="text-[28px] font-extrabold leading-tight drop-shadow-sm">
+                  ✨ {settings.welcomeHeading || `${brand} -এ আপনাকে স্বাগতম`} ✨
+                </h1>
+                {settings.welcomeSubtitle && (
+                  <p className="text-sm font-semibold text-white/95 drop-shadow-sm">
+                    🌟 {settings.welcomeSubtitle} 🌟
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-5 shadow-[0_12px_36px_rgba(79,70,229,0.14)] text-slate-800 space-y-4 mt-8">
+              <div className="flex items-start gap-3">
+                <div
+                  className="w-11 h-11 rounded-full flex items-center justify-center text-white shrink-0"
+                  style={{ backgroundColor: accent }}
+                >
+                  <MessageCircle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-[15px] font-bold text-slate-900">
+                    ✨ {brand} - এ আপনাকে স্বাগতম ✨
+                  </p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {settings.welcomeBody}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    settings.isOnline ? 'bg-emerald-500' : 'bg-slate-400'
+                  }`}
+                />
+                <span className={settings.isOnline ? 'text-emerald-600' : 'text-slate-500'}>
+                  {settings.isOnline
+                    ? settings.replyHint || 'Typically replies in a few minutes'
+                    : 'অফলাইন — মেসেজ রেখে যান'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setScreen('prechat')}
+                className="w-full py-3 rounded-full text-white text-sm font-bold shadow-md hover:opacity-95 transition-opacity"
+                style={{ backgroundColor: accent }}
+              >
+                Start Conversation
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* SCREEN 2: PRE-CHAT FORM */}
+        {screen === 'prechat' && (
+          <div className="flex-1 flex flex-col bg-white">
+            <header className="h-14 px-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setScreen('welcome')}
+                  className="p-1.5 rounded-lg text-slate-700 hover:bg-slate-100"
+                  aria-label="পিছনে যান"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="w-8 h-8 rounded-lg bg-[#2596FF] flex items-center justify-center shrink-0">
+                  <Globe className="w-5 h-5 text-white" />
+                </div>
+                <span className="text-base font-bold text-slate-900 truncate">
+                  {brand}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleHeaderClose}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </header>
+
+            <form onSubmit={handleStartConversation} className="flex-1 flex flex-col justify-between p-5">
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    আপনার নাম (ঐচ্ছিক)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={prechatName}
+                    onChange={(e) => setPrechatName(e.target.value)}
+                    placeholder="আপনার নাম লিখুন"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#6366F1] focus:ring-2 focus:ring-[#6366F1]/15"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    মোবাইল নম্বর / গেম আইডি (ঐচ্ছিক)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={prechatContact}
+                    onChange={(e) => setPrechatContact(e.target.value)}
+                    placeholder="01XXXXXXXXX / Account ID"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#6366F1] focus:ring-2 focus:ring-[#6366F1]/15"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    <span className="text-red-500 mr-0.5">*</span>Message
+                  </label>
+                  <textarea
+                    rows={5}
+                    maxLength={1000}
+                    value={prechatMessage}
+                    onChange={(e) => {
+                      setPrechatMessage(e.target.value);
+                      if (prechatError) setPrechatError(null);
+                    }}
+                    placeholder="আপনার সমস্যাটি লিখুন (যেমন: hi, পাসওয়ার্ড ভুলে গেছি, ডিপোজিট সমস্যা)..."
+                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#6366F1] focus:ring-2 focus:ring-[#6366F1]/15 resize-none"
+                  />
+                  {prechatError && (
+                    <p className="text-xs text-red-600 mt-1">{prechatError}</p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={starting}
+                className="w-full py-3 rounded-full text-white text-sm font-bold shadow-md hover:opacity-95 transition-opacity inline-flex items-center justify-center gap-2 disabled:opacity-60"
+                style={{ backgroundColor: accent }}
+              >
+                {starting && <Loader2 className="w-4 h-4 animate-spin" />}
+                Submit
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* SCREEN 3: LIVE AGENT REAL-TIME CHAT */}
+        {screen === 'chat' && (
+          <div className="flex-1 flex flex-col bg-white min-h-0">
+            <header className="h-14 px-3.5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setScreen('welcome')}
+                  className="p-1.5 rounded-lg text-slate-700 hover:bg-slate-100"
+                  aria-label="হোম"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="w-8 h-8 rounded-lg bg-[#2596FF] flex items-center justify-center shrink-0">
+                  <Globe className="w-5 h-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold text-slate-900 truncate leading-tight">
+                    {brand}
+                  </p>
+                  <p className="text-[10px] text-slate-500 truncate">
+                    {sessionData?.status === 'resolved'
+                      ? 'সমাধান হয়েছে'
+                      : settings.isOnline
+                      ? 'লাইভ সাপোর্ট সংযুক্ত'
+                      : 'অফলাইন'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleRestartChat}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                  title="নতুন চ্যাট শুরু করুন"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleHeaderClose}
+                  className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100"
+                  aria-label="বন্ধ করুন"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-white">
+              <div className="text-center">
+                <span className="text-xs text-slate-400 font-medium">{dateLabel}</span>
+              </div>
+
+              {loadingHistory ? (
+                <div className="flex justify-center py-8">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#6366F1]" />
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  if (msg.sender === 'visitor') {
+                    return (
+                      <div key={msg.id} className="flex justify-end">
+                        <div className="max-w-[82%] bg-[#EDE9FE] text-slate-900 rounded-2xl rounded-br-sm px-3.5 py-2.5 text-[13px] leading-relaxed space-y-2">
+                          {msg.imageDataUrl && (
+                            <img
+                              src={msg.imageDataUrl}
+                              alt="পাঠানো স্ক্রিনশট"
+                              referrerPolicy="no-referrer"
+                              className="max-h-52 w-auto rounded-xl object-contain bg-white border border-indigo-200/70"
+                            />
+                          )}
+                          <div className="flex items-start gap-2">
+                            {msg.messageType === 'btn' && (
+                              <span className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/90 text-slate-700 text-[9px] font-bold shrink-0">
+                                BTN
+                              </span>
+                            )}
+                            <span className="whitespace-pre-wrap break-words">{msg.text}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const showBtns = activeButtons && buttonsForMessageId === msg.id;
+
+                  return (
+                    <div key={msg.id} className="flex items-start gap-2.5">
+                      <div className="w-7 h-7 rounded-full bg-[#DDD6FE] text-[#4338CA] flex items-center justify-center shrink-0 mt-0.5">
+                        <Share2 className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="max-w-[84%] space-y-2">
+                        <p className="text-[11px] font-medium text-slate-500">
+                          {msg.senderName || settings.agentLabel}
+                        </p>
+                        <div className="text-[13px] text-slate-900 leading-relaxed whitespace-pre-wrap break-words space-y-2">
+                          {msg.imageDataUrl && (
+                            <img
+                              src={msg.imageDataUrl}
+                              alt="এজেন্টের পাঠানো ছবি"
+                              referrerPolicy="no-referrer"
+                              className="max-h-52 w-auto rounded-xl object-contain bg-slate-50 border border-slate-200"
+                            />
+                          )}
+                          <p>{msg.text}</p>
+                        </div>
+
+                        {showBtns && (
+                          <div
+                            className={`flex gap-1.5 pt-0.5 ${
+                              activeButtons.some((b) => b.inline)
+                                ? 'flex-wrap'
+                                : 'flex-col items-start'
+                            }`}
+                          >
+                            {activeButtons.map((btn) => (
+                              <button
+                                key={btn.id}
+                                type="button"
+                                disabled={sending || botTyping}
+                                onClick={() => handleQuickButtonClick(btn)}
+                                className="px-3 py-1.5 rounded-full border border-[#C7D2FE] bg-white hover:bg-[#EDE9FE] text-[#4F46E5] text-xs font-medium text-left transition-colors disabled:opacity-50"
+                              >
+                                {btn.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-2.5 text-slate-400">
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(msg.text, msg.id)}
+                            className="hover:text-slate-600"
+                            title="কপি করুন"
+                          >
+                            {copiedId === msg.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (sessionId) pushMenuSystemMessage(sessionId, 'root', 250);
+                            }}
+                            className="hover:text-slate-600"
+                            title="মূল মেনু দেখান"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-[10px] tabular-nums">
+                            {formatChatTimeShort(msg.createdAt)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {(botTyping || sessionData?.agentTyping) && (
+                <div className="inline-flex items-center gap-1 px-3 py-2 rounded-2xl bg-slate-100">
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 animate-bounce" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 animate-bounce [animation-delay:120ms]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-slate-500 animate-bounce [animation-delay:240ms]" />
+                </div>
+              )}
+
+              <div ref={endRef} />
+            </div>
+
+            {errorMsg && (
+              <div className="px-4 py-1.5 bg-red-50 text-red-600 text-xs border-t border-red-100">
+                {errorMsg}
+              </div>
+            )}
+
+            {pendingImageDataUrl && (
+              <div className="px-4 py-2 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+                <img
+                  src={pendingImageDataUrl}
+                  alt="আপলোডের জন্য প্রস্তুত ছবি"
+                  referrerPolicy="no-referrer"
+                  className="h-11 w-11 rounded-lg object-cover border border-slate-200"
+                />
+                <span className="text-xs text-slate-600 flex-1">স্ক্রিনশট প্রস্তুত</span>
+                <button
+                  type="button"
+                  onClick={() => setPendingImageDataUrl(null)}
+                  className="p-1 rounded-full hover:bg-slate-100 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSendMessage}
+              className="relative px-3.5 py-3 border-t border-slate-100 bg-white shrink-0"
+            >
+              {showEmoji && (
+                <div className="absolute bottom-16 right-12 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid grid-cols-6 gap-1 z-20">
+                  {EMOJI_LIST.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => {
+                        handleComposerChange(`${composerText}${em}`);
+                        setShowEmoji(false);
+                      }}
+                      className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 focus-within:border-[#6366F1] focus-within:ring-2 focus-within:ring-[#6366F1]/15">
+                <input
+                  type="text"
+                  value={composerText}
+                  onChange={(e) => handleComposerChange(e.target.value)}
+                  placeholder="Type a message"
+                  className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowEmoji((v) => !v)}
+                  className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100"
+                  title="ইমোজি"
+                >
+                  <Smile className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100"
+                  title="স্ক্রিনশট আপলোড"
+                >
+                  <Upload className="w-4 h-4" />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handlePickImage(e.target.files?.[0] || null);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={sending || (!composerText.trim() && !pendingImageDataUrl)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-white transition-opacity disabled:opacity-45 shrink-0"
+                  style={{ backgroundColor: accent }}
+                  aria-label="পাঠান"
+                >
+                  {sending ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

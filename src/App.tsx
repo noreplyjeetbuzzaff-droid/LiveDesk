@@ -6,6 +6,7 @@ import {
   LayoutTemplate,
   LogOut,
   Menu,
+  MessageCircle,
   Moon,
   Plus,
   RefreshCw,
@@ -15,9 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import { AdminLiveChatView } from './components/AdminLiveChatView';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { FormBuilderView } from './components/FormBuilderView';
 import { FormsListView } from './components/FormsListView';
+import { LiveChatWidgetView } from './components/LiveChatWidgetView';
 import { OrdersView } from './components/OrdersView';
 import { OverviewView } from './components/OverviewView';
 import { PublicFormView } from './components/PublicFormView';
@@ -73,6 +76,7 @@ import {
   updateOrderStatus,
 } from './lib/firestoreService';
 import type { FormTemplate } from './lib/templates';
+import { subscribeAdminLiveChats } from './lib/liveChatService';
 import { generateSafeSlug } from './lib/validation';
 import type {
   AdminNavSection,
@@ -99,6 +103,13 @@ function isAdminRouteFromLocation(): boolean {
   return path === '/admin24' || path.endsWith('/admin24') || hash === '/admin24';
 }
 
+function isLiveChatRouteFromLocation(): boolean {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  const hash = window.location.hash.replace(/\/+$/, '').replace(/^#\/?/, '/');
+  const params = new URLSearchParams(window.location.search);
+  return path === '/live-chat' || path.endsWith('/live-chat') || hash === '/live-chat' || params.get('chat') === '1';
+}
+
 const NAV_ITEMS: Array<{
   id: AdminNavSection;
   label: string;
@@ -107,6 +118,7 @@ const NAV_ITEMS: Array<{
   { id: 'overview', label: 'ওভারভিউ', icon: LayoutDashboard },
   { id: 'forms', label: 'সকল ফর্ম', icon: FileText },
   { id: 'orders', label: 'অর্ডার সমূহ', icon: ShoppingBag },
+  { id: 'livechat', label: 'লাইভ চ্যাট', icon: MessageCircle },
   { id: 'templates', label: 'টেমপ্লেট', icon: LayoutTemplate },
   { id: 'sheets', label: 'Google Sheets', icon: FileSpreadsheet },
   { id: 'settings', label: 'সেটিংস', icon: Settings },
@@ -122,6 +134,8 @@ export default function App() {
   });
   const [publicSlug, setPublicSlug] = useState<string | null>(() => parsePublicSlugFromLocation());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isAdminRouteFromLocation());
+  const [isLiveChatRoute, setIsLiveChatRoute] = useState<boolean>(() => isLiveChatRouteFromLocation());
+  const [liveChatUnread, setLiveChatUnread] = useState<number>(0);
 
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [user, setUser] = useState<User | null>(null);
@@ -194,6 +208,7 @@ export default function App() {
     const syncRoute = () => {
       setPublicSlug(parsePublicSlugFromLocation());
       setIsAdminRoute(isAdminRouteFromLocation());
+      setIsLiveChatRoute(isLiveChatRouteFromLocation());
     };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('hashchange', syncRoute);
@@ -206,6 +221,14 @@ export default function App() {
   const navigateToPublicForm = (slug: string) => {
     window.history.pushState({}, '', `/form/${slug}`);
     setPublicSlug(slug);
+    setIsAdminRoute(false);
+    setIsLiveChatRoute(false);
+  };
+
+  const navigateToLiveChat = () => {
+    window.history.pushState({}, '', '/live-chat');
+    setIsLiveChatRoute(true);
+    setPublicSlug(null);
     setIsAdminRoute(false);
   };
 
@@ -359,6 +382,22 @@ export default function App() {
     });
     return unsubscribe;
   }, [loadWorkspaceData]);
+
+  // Keep live chat unread badge fresh even when viewing other admin tabs
+  useEffect(() => {
+    if (!isAdminRoute || !isAdminUser || !user || nav === 'livechat') return;
+    const unsub = subscribeAdminLiveChats(
+      (list) => {
+        const total = list.reduce((sum, s) => sum + (Number(s.unreadByAdmin) || 0), 0);
+        setLiveChatUnread(total);
+      },
+      () => {
+        // ignore silent background badge errors
+      },
+      30,
+    );
+    return () => unsub();
+  }, [isAdminRoute, isAdminUser, user, nav]);
 
   const handleGoogleSignIn = async () => {
     setIsSigningIn(true);
@@ -1061,6 +1100,18 @@ export default function App() {
   };
 
   // ------------------------------------------------------------------
+  // Standalone Real-Time Live Chat Route (/live-chat)
+  // ------------------------------------------------------------------
+  if (isLiveChatRoute) {
+    return (
+      <LiveChatWidgetView
+        scopeKey="standalone"
+        formTitle="লাইভ সাপোর্ট চ্যাট"
+      />
+    );
+  }
+
+  // ------------------------------------------------------------------
   // Public Form Route (Only the form is shown — zero admin links)
   // ------------------------------------------------------------------
   if (publicSlug) {
@@ -1152,8 +1203,8 @@ export default function App() {
       : NAV_ITEMS.find((n) => n.id === nav)?.label || 'ড্যাশবোর্ড';
 
   const pendingOrdersCount = orders.filter((o) => o.status === 'pending').length;
-  const primaryNav = NAV_ITEMS.slice(0, 4);
-  const secondaryNav = NAV_ITEMS.slice(4);
+  const primaryNav = NAV_ITEMS.slice(0, 5);
+  const secondaryNav = NAV_ITEMS.slice(5);
   const adminInitial = (user.displayName || user.email || 'A').trim().charAt(0).toUpperCase();
 
   const renderNavButton = (item: (typeof NAV_ITEMS)[number], compact = false) => {
@@ -1164,6 +1215,8 @@ export default function App() {
         ? String(forms.length)
         : item.id === 'orders' && pendingOrdersCount > 0
         ? String(pendingOrdersCount)
+        : item.id === 'livechat' && liveChatUnread > 0
+        ? String(liveChatUnread)
         : item.id === 'templates'
         ? '10'
         : null;
@@ -1458,6 +1511,14 @@ export default function App() {
             />
           )}
 
+          {nav === 'livechat' && (
+            <AdminLiveChatView
+              onNotify={notify}
+              onOpenStandaloneChat={navigateToLiveChat}
+              onUnreadCountChange={setLiveChatUnread}
+            />
+          )}
+
           {nav === 'templates' && (
             <TemplatesView
               onUseTemplate={startFromTemplate}
@@ -1504,7 +1565,7 @@ export default function App() {
             { id: 'overview', label: 'ওভারভিউ', icon: LayoutDashboard },
             { id: 'forms', label: 'ফর্ম', icon: FileText },
             { id: 'orders', label: 'অর্ডার', icon: ShoppingBag },
-            { id: 'templates', label: 'টেমপ্লেট', icon: LayoutTemplate },
+            { id: 'livechat', label: 'লাইভ চ্যাট', icon: MessageCircle },
             { id: 'settings', label: 'সেটিংস', icon: Settings },
           ] as const
         ).map((tab) => {
@@ -1529,6 +1590,11 @@ export default function App() {
               {tab.id === 'orders' && pendingOrdersCount > 0 && (
                 <span className="absolute top-1.5 right-3.5 w-4 h-4 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                   {pendingOrdersCount > 9 ? '9+' : pendingOrdersCount}
+                </span>
+              )}
+              {tab.id === 'livechat' && liveChatUnread > 0 && (
+                <span className="absolute top-1.5 right-3.5 w-4 h-4 rounded-full bg-[#6366F1] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {liveChatUnread > 9 ? '9+' : liveChatUnread}
                 </span>
               )}
             </button>

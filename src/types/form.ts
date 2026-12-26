@@ -191,6 +191,54 @@ export type AdminNavSection =
   | 'forms'
   | 'builder'
   | 'orders'
+  | 'livechat'
   | 'sheets'
   | 'templates'
   | 'settings';
+
+export type LiveChatStatus = 'open' | 'pending' | 'resolved';
+export type LiveChatSender = 'visitor' | 'agent' | 'system';
+export type LiveChatMessageType = 'text' | 'btn' | 'image' | 'checklist';
+
+export interface LiveChatSession {
+  id: string;
+  formId?: string;
+  formTitle: string;
+  visitorName: string;
+  visitorContact?: string;
+  topic?: string;
+  status: LiveChatStatus;
+  lastMessage: string;
+  lastSender: LiveChatSender;
+  unreadByAdmin: number;
+  unreadByVisitor: number;
+  visitorTyping?: boolean;
+  agentTyping?: boolean;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface LiveChatMessage {
+  id: string;
+  sessionId: string;
+  sender: LiveChatSender;
+  senderName: string;
+  text: string;
+  messageType: LiveChatMessageType;
+  imageDataUrl?: string;
+  createdAt?: any;
+}
+
+export interface LiveChatSettings {
+  id: string;
+  brandTitle: string;
+  agentLabel: string;
+  welcomeHeading: string;
+  welcomeSubtitle?: string;
+  welcomeBody?: string;
+  replyHint?: string;
+  extraAgentsCount: number;
+  primaryColor: string;
+  isOnline: boolean;
+  updatedAt?: any;
+}
