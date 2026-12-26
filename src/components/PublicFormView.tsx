@@ -876,22 +876,10 @@ export function PublicFormView({
                     );
                   })}
                   </div>
-
-                  {/* Compact guidance card fills lower mobile viewport cleanly */}
-                  <div className="mt-auto pt-2">
-                    <div className="rounded-xl border border-blue-100 bg-blue-50/55 px-3.5 py-3 space-y-1.5">
-                      <p className="text-[10px] font-bold text-blue-900">
-                        নির্দেশনা ও নিরাপত্তা তথ্য
-                      </p>
-                      <p className="text-[10px] text-slate-600 leading-relaxed">
-                        লাল চিহ্নিত (*) সব তথ্য সঠিকভাবে পূরণ করে নিচের বাটনে ক্লিক করুন। সাবমিট করার পর প্রাপ্ত ইউনিক আইডি / অর্ডার নম্বর দিয়ে উপরের সার্চ অপশন থেকে যেকোনো সময় অর্ডারের অবস্থা যাচাই করতে পারবেন।
-                      </p>
-                    </div>
-                  </div>
                 </div>
 
                 {/* Pinned Full-Width Bottom Submit Action Dock */}
-                <div className="w-full shrink-0 border-t border-slate-200/80 bg-[#F4F7FB] px-3.5 sm:px-8 lg:px-14 xl:px-20 pt-3 pb-[max(14px,env(safe-area-inset-bottom))] space-y-2">
+                <div className="w-full shrink-0 border-t border-slate-200/80 bg-[#F4F7FB] px-3.5 sm:px-8 lg:px-14 xl:px-20 pt-3.5 pb-[max(16px,env(safe-area-inset-bottom))] space-y-3">
                   <button
                     type="submit"
                     disabled={submitting}
@@ -900,6 +888,17 @@ export function PublicFormView({
                   >
                     {submitting ? 'অর্ডার যাচাই হচ্ছে...' : form.design.buttonLabel || 'অর্ডার ও পেমেন্ট কনফার্ম করুন'}
                   </button>
+
+                  {/* Guidance & security info moved below submit button at 13px */}
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/70 px-3.5 py-3 space-y-1">
+                    <p className="text-[13px] font-bold text-blue-900 leading-snug">
+                      নির্দেশনা ও নিরাপত্তা তথ্য
+                    </p>
+                    <p className="text-[13px] text-slate-700 leading-relaxed">
+                      লাল চিহ্নিত (*) সব তথ্য সঠিকভাবে পূরণ করে উপরের বাটনে ক্লিক করুন। সাবমিট করার পর প্রাপ্ত ইউনিক আইডি / অর্ডার নম্বর দিয়ে উপরের সার্চ অপশন থেকে যেকোনো সময় অর্ডারের অবস্থা যাচাই করতে পারবেন।
+                    </p>
+                  </div>
+
                   <div className="flex items-center justify-center gap-3 text-[10px] text-slate-500">
                     <span>নিরাপদ তথ্য</span>
                     <span className="text-slate-300">•</span>
