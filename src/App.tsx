@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileSpreadsheet,
   FileText,
@@ -37,6 +37,7 @@ import {
   resolveAppsScriptUrl,
   syncSheetHeaders,
   syncSubmissionsBatchToSheet,
+  syncTelegramConfigsBulkToServer,
   updateSheetRowStatus,
 } from './lib/api';
 import {
@@ -62,6 +63,7 @@ import {
   fetchAllForms,
   fetchAllOrdersAcrossForms,
   fetchAppSettings,
+  fetchFormTelegramConfig,
   markSubmissionsSynced,
   saveAppSettings,
   syncOrderTrackingDoc,
@@ -136,8 +138,16 @@ export default function App() {
   const [orders, setOrders] = useState<FormSubmission[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
+  const [ordersAutoRefresh, setOrdersAutoRefresh] = useState(true);
+  const [ordersRefreshing, setOrdersRefreshing] = useState(false);
+  const isRefreshingOrdersRef = useRef(false);
+  const formsRef = useRef<DynamicForm[]>([]);
   const [savingForm, setSavingForm] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
+
+  useEffect(() => {
+    formsRef.current = forms;
+  }, [forms]);
 
   const [builderForm, setBuilderForm] = useState<{ form: DynamicForm; isNew: boolean; prevSlug?: string } | null>(null);
   const [ordersInitialForm, setOrdersInitialForm] = useState<string>('all');
@@ -216,6 +226,33 @@ export default function App() {
       if (loadedForms.length > 0) {
         const loadedOrders = await fetchAllOrdersAcrossForms(loadedForms, 80);
         setOrders(loadedOrders);
+        // Non-blocking sync of every form's saved Telegram setup so notifications fire reliably after server restarts
+        Promise.allSettled(
+          loadedForms.map(async (f) => {
+            const cfg = await fetchFormTelegramConfig(f.id);
+            return { formId: f.id, ...cfg };
+          }),
+        )
+          .then((results) => {
+            const validConfigs = results
+              .filter(
+                (
+                  r,
+                ): r is PromiseFulfilledResult<{
+                  formId: string;
+                  enabled: boolean;
+                  botToken: string;
+                  chatId: string;
+                }> => r.status === 'fulfilled',
+              )
+              .map((r) => r.value)
+              .filter((c) => c.enabled || c.botToken || c.chatId);
+            if (validConfigs.length > 0) {
+              return syncTelegramConfigsBulkToServer(validConfigs);
+            }
+            return 0;
+          })
+          .catch(() => {});
       } else {
         setOrders([]);
       }
@@ -226,6 +263,44 @@ export default function App() {
       setDataLoading(false);
     }
   }, [notify]);
+
+  const refreshOrdersSilently = useCallback(async () => {
+    const activeForms = formsRef.current;
+    if (isRefreshingOrdersRef.current || activeForms.length === 0) return;
+    isRefreshingOrdersRef.current = true;
+    setOrdersRefreshing(true);
+    try {
+      const latestOrders = await fetchAllOrdersAcrossForms(activeForms, 80);
+      setOrders(latestOrders);
+    } catch (err) {
+      console.warn('Order auto-refresh skipped:', err);
+    } finally {
+      isRefreshingOrdersRef.current = false;
+      setOrdersRefreshing(false);
+    }
+  }, []);
+
+  // Auto-refresh Admin Order History every 10 seconds while on the Orders tab
+  useEffect(() => {
+    if (!isAdminRoute || !isAdminUser || nav !== 'orders' || !ordersAutoRefresh || forms.length === 0) {
+      return;
+    }
+    const timerId = window.setInterval(() => {
+      if (!document.hidden) {
+        refreshOrdersSilently();
+      }
+    }, 10000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        refreshOrdersSilently();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isAdminRoute, isAdminUser, nav, ordersAutoRefresh, forms.length, refreshOrdersSilently]);
 
   useEffect(() => {
     consumeRedirectAuthResult()
@@ -1331,6 +1406,10 @@ export default function App() {
               orders={orders}
               initialFormFilter={ordersInitialForm}
               loading={dataLoading}
+              refreshingOrders={ordersRefreshing}
+              autoRefreshEnabled={ordersAutoRefresh}
+              onToggleAutoRefresh={() => setOrdersAutoRefresh((v) => !v)}
+              onRefreshOrders={refreshOrdersSilently}
               syncingAll={syncingSheets}
               onUpdateStatus={handleUpdateOrderStatus}
               onUpdateOrder={handleUpdateOrderData}

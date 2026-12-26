@@ -23,6 +23,7 @@ import {
 } from '../lib/templates';
 import {
   callAppsScript,
+  checkTelegramServerStatus,
   DEFAULT_SPREADSHEET_ID,
   DEFAULT_SPREADSHEET_URL,
   requestServerUid,
@@ -97,16 +98,18 @@ export function FormBuilderView({
   const [loadingTelegram, setLoadingTelegram] = useState(false);
   const [savingTelegram, setSavingTelegram] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
+  const [telegramServerActive, setTelegramServerActive] = useState(false);
 
   useEffect(() => {
     let active = true;
     if (isNew || !initialForm.id) {
       setTelegramConfig({ enabled: false, botToken: '', chatId: '' });
+      setTelegramServerActive(false);
       return;
     }
     setLoadingTelegram(true);
     fetchFormTelegramConfig(initialForm.id)
-      .then((cfg) => {
+      .then(async (cfg) => {
         if (!active) return;
         setTelegramConfig(cfg);
         if (
@@ -114,12 +117,16 @@ export function FormBuilderView({
           TELEGRAM_TOKEN_RE.test(cfg.botToken.trim()) &&
           TELEGRAM_CHAT_ID_RE.test(cfg.chatId.trim())
         ) {
-          saveTelegramConfigToServer({
+          const synced = await saveTelegramConfigToServer({
             formId: initialForm.id,
             enabled: cfg.enabled,
             botToken: cfg.botToken.trim(),
             chatId: cfg.chatId.trim(),
-          }).catch(() => {});
+          });
+          if (active) setTelegramServerActive(synced);
+        } else {
+          const status = await checkTelegramServerStatus(initialForm.id);
+          if (active) setTelegramServerActive(status.enabled);
         }
       })
       .finally(() => {
@@ -309,12 +316,20 @@ export function FormBuilderView({
     }
 
     await saveFormTelegramConfig(targetFormId, clean);
-    await saveTelegramConfigToServer({
+    const serverOk = await saveTelegramConfigToServer({
       formId: targetFormId,
       enabled: clean.enabled,
       botToken: clean.botToken,
       chatId: clean.chatId,
     });
+    setTelegramServerActive(Boolean(serverOk && clean.enabled));
+    if (!serverOk && !silent) {
+      onNotify(
+        'Firestore-এ সংরক্ষিত হয়েছে, কিন্তু সার্ভারে সিঙ্ক করা যায়নি। আবার চেষ্টা করুন।',
+        'error',
+      );
+      return false;
+    }
     return true;
   };
 
@@ -623,98 +638,102 @@ export function FormBuilderView({
             })()}
 
             {canvasMode === 'preview' ? (
-              <div className="p-6 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {form.fields.map((field) => (
-                    <div
-                      key={field.id}
-                      className={field.design?.width === 'full' ? 'md:col-span-2' : ''}
-                    >
-                      <label className="block text-[10px] font-medium text-slate-800 dark:text-slate-200 mb-1">
-                        {field.label}
-                        {field.required && <span className="text-red-500 ml-1">*</span>}
-                      </label>
-                      {field.type === 'textarea' ? (
-                        <textarea
-                          disabled
-                          rows={3}
-                          placeholder={field.placeholder}
-                          className="w-full px-3 py-2 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
-                        />
-                      ) : field.type === 'dropdown' ? (
-                        <select
-                          disabled
-                          className="w-full px-3 py-2 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
-                        >
-                          <option>{field.placeholder || 'নির্বাচন করুন'}</option>
-                          {(field.options || []).map((opt) => (
-                            <option key={opt}>{opt}</option>
-                          ))}
-                        </select>
-                      ) : field.type === 'radio' ? (
-                        <div className="space-y-1.5 pt-1">
-                          {(field.options || ['অপশন ১']).map((opt) => (
-                            <label key={opt} className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-slate-300">
-                              <input type="radio" disabled name={field.id} />
-                              {opt}
-                            </label>
-                          ))}
-                        </div>
-                      ) : field.type === 'checkbox' ? (
-                        <div className="space-y-1.5 pt-1">
-                          {field.options && field.options.length > 0 ? (
-                            field.options.map((opt) => (
-                              <label key={opt} className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-slate-300">
-                                <input type="checkbox" disabled />
-                                {opt}
+              <div className="p-4 sm:p-5 space-y-3 bg-white">
+                <div className="grid grid-cols-2 gap-x-2.5 gap-y-2.5 sm:gap-x-4 sm:gap-y-3">
+                  {form.fields.map((field) => {
+                    const isFull =
+                      field.design?.width === 'full' ||
+                      field.type === 'textarea' ||
+                      field.type === 'file' ||
+                      field.type === 'image';
+                    return (
+                      <div key={field.id} className={`min-w-0 ${isFull ? 'col-span-2' : 'col-span-1'}`}>
+                        <label className="block text-[10px] font-semibold text-slate-700 mb-1 truncate">
+                          {field.label}
+                          {field.required && <span className="text-rose-500 ml-0.5">*</span>}
+                        </label>
+                        {field.type === 'textarea' ? (
+                          <textarea
+                            disabled
+                            rows={2}
+                            placeholder={field.placeholder}
+                            className="w-full px-2.5 py-1.5 text-[10px] rounded-lg border border-slate-200 bg-white text-slate-700 placeholder:text-slate-400"
+                          />
+                        ) : field.type === 'dropdown' ? (
+                          <select
+                            disabled
+                            className="w-full h-8 sm:h-9 px-2 text-[10px] rounded-lg border border-slate-200 bg-white text-slate-700"
+                          >
+                            <option>{field.placeholder || 'নির্বাচন করুন'}</option>
+                            {(field.options || []).map((opt) => (
+                              <option key={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        ) : field.type === 'radio' ? (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {(field.options || ['অপশন ১']).map((opt) => (
+                              <label key={opt} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-[10px] text-slate-700">
+                                <input type="radio" disabled name={field.id} />
+                                <span className="truncate">{opt}</span>
                               </label>
-                            ))
-                          ) : (
-                            <label className="flex items-center gap-2 text-[10px] text-slate-600 dark:text-slate-300">
-                              <input type="checkbox" disabled />
-                              {field.label}
-                            </label>
-                          )}
-                        </div>
-                      ) : field.type === 'auto_id' ? (
-                        <div className="px-3 py-2 text-[10px] font-mono rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50/50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-300">
-                          {sampleUid || `${field.autoIdPrefix || 'ORD'}-2026-XXXXXX`}
-                        </div>
-                      ) : field.type === 'file' || field.type === 'image' ? (
-                        <div className="px-4 py-5 text-center text-[10px] text-slate-500 dark:text-slate-400 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40">
-                          {field.type === 'image' ? 'ছবি আপলোড করুন (JPG, PNG)' : 'ফাইল আপলোড করুন (PDF, DOC)'}
-                        </div>
-                      ) : (
-                        <input
-                          disabled
-                          type={
-                            field.type === 'mobile'
-                              ? 'tel'
-                              : field.type === 'confirm_id'
-                              ? 'text'
-                              : field.type === 'confirm_password'
-                              ? 'password'
-                              : field.type
-                          }
-                          placeholder={field.placeholder}
-                          className="w-full px-3 py-2 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70"
-                        />
-                      )}
-                      {field.design?.helpText && (
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
-                          {field.design.helpText}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                            ))}
+                          </div>
+                        ) : field.type === 'checkbox' ? (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {field.options && field.options.length > 0 ? (
+                              field.options.map((opt) => (
+                                <label key={opt} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-[10px] text-slate-700">
+                                  <input type="checkbox" disabled />
+                                  <span className="truncate">{opt}</span>
+                                </label>
+                              ))
+                            ) : (
+                              <label className="col-span-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[10px] text-slate-700">
+                                <input type="checkbox" disabled />
+                                {field.label}
+                              </label>
+                            )}
+                          </div>
+                        ) : field.type === 'auto_id' ? (
+                          <div className="h-8 sm:h-9 px-2.5 flex items-center text-[10px] font-mono rounded-lg border border-blue-200 bg-blue-50/50 text-blue-700 truncate">
+                            {sampleUid || `${field.autoIdPrefix || 'ORD'}-2026-XXXXXX`}
+                          </div>
+                        ) : field.type === 'file' || field.type === 'image' ? (
+                          <div className="px-3 py-3 text-center text-[10px] text-slate-500 rounded-lg border border-dashed border-slate-300 bg-slate-50/70">
+                            {field.type === 'image' ? 'ছবি আপলোড করুন (JPG, PNG)' : 'ফাইল আপলোড করুন (PDF, DOC)'}
+                          </div>
+                        ) : (
+                          <input
+                            disabled
+                            type={
+                              field.type === 'mobile'
+                                ? 'tel'
+                                : field.type === 'confirm_id'
+                                ? 'text'
+                                : field.type === 'confirm_password'
+                                ? 'password'
+                                : field.type
+                            }
+                            placeholder={field.placeholder}
+                            className="w-full h-8 sm:h-9 px-2.5 text-[10px] rounded-lg border border-slate-200 bg-white text-slate-700 placeholder:text-slate-400"
+                          />
+                        )}
+                        {field.design?.helpText && (
+                          <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                            {field.design.helpText}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
                 <button
                   type="button"
                   disabled
-                  style={{ backgroundColor: form.design.primaryColor || '#0F766E' }}
-                  className="w-full py-2.5 rounded-lg text-white text-[10px] font-semibold opacity-95"
+                  style={{ backgroundColor: form.design.primaryColor || '#1D6FD8' }}
+                  className="w-full h-9 sm:h-10 rounded-lg text-white text-[10px] font-semibold opacity-95"
                 >
-                  {form.design.buttonLabel || 'জমা দিন'}
+                  {form.design.buttonLabel || 'অর্ডার ও পেমেন্ট কনফার্ম করুন'}
                 </button>
               </div>
             ) : (
@@ -1562,9 +1581,17 @@ export function FormBuilderView({
                       <Send className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                       Telegram নোটিফিকেশন সেটআপ
                     </h4>
-                    {loadingTelegram && (
+                    {loadingTelegram ? (
                       <span className="text-[10px] text-slate-400">লোড হচ্ছে...</span>
-                    )}
+                    ) : telegramServerActive ? (
+                      <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        সার্ভারে সক্রিয়
+                      </span>
+                    ) : telegramConfig.enabled ? (
+                      <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                        সংরক্ষণ প্রয়োজন
+                      </span>
+                    ) : null}
                   </div>
 
                   <label className="flex items-center justify-between gap-2 cursor-pointer">

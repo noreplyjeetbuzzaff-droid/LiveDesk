@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   List,
   Printer,
+  RefreshCw,
   Search,
   Trash2,
   X,
@@ -23,6 +24,10 @@ interface OrdersViewProps {
   orders: FormSubmission[];
   initialFormFilter?: string;
   loading: boolean;
+  refreshingOrders?: boolean;
+  autoRefreshEnabled?: boolean;
+  onToggleAutoRefresh?: () => void;
+  onRefreshOrders?: () => void;
   syncingAll: boolean;
   onUpdateStatus: (order: FormSubmission, status: SubmissionStatus, notes?: string) => Promise<void>;
   onUpdateOrder: (
@@ -40,6 +45,10 @@ export function OrdersView({
   orders,
   initialFormFilter = 'all',
   loading,
+  refreshingOrders = false,
+  autoRefreshEnabled = true,
+  onToggleAutoRefresh,
+  onRefreshOrders,
   syncingAll,
   onUpdateStatus,
   onUpdateOrder,
@@ -211,23 +220,47 @@ export function OrdersView({
       {/* Screen-only Header */}
       <div className="print:hidden flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+          <h2 className="text-[10px] font-bold text-slate-900 dark:text-white">
             অর্ডার ও সাবমিশন ম্যানেজমেন্ট
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+          <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
             সব অর্ডার দেখুন, সার্চ ও ফিল্টার করুন, অনুমোদন/বাতিল করুন এবং Excel/CSV বা Google Sheets-এ সিঙ্ক করুন।
           </p>
         </div>
 
         <div className="flex items-center flex-wrap gap-2 shrink-0">
+          {onToggleAutoRefresh && (
+            <button
+              type="button"
+              onClick={onToggleAutoRefresh}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                autoRefreshEnabled
+                  ? 'border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              অটো-রিফ্রেশ (১০ সে.): {autoRefreshEnabled ? 'চালু' : 'বন্ধ'}
+            </button>
+          )}
+          {onRefreshOrders && (
+            <button
+              type="button"
+              onClick={onRefreshOrders}
+              disabled={refreshingOrders}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-[10px] font-medium transition-colors whitespace-nowrap disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingOrders ? 'animate-spin' : ''}`} />
+              রিফ্রেশ
+            </button>
+          )}
           {unsyncedCount > 0 && (
             <button
               type="button"
               onClick={() => onSyncUnsynced(formFilter !== 'all' ? formFilter : undefined)}
               disabled={syncingAll}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-300 dark:border-emerald-800 text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 text-[10px] font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap disabled:opacity-60"
             >
-              <FileSpreadsheet className="w-4 h-4" />
+              <FileSpreadsheet className="w-3.5 h-3.5" />
               {syncingAll ? 'সিঙ্ক হচ্ছে...' : `Sheets সিঙ্ক (${unsyncedCount})`}
             </button>
           )}
@@ -235,18 +268,18 @@ export function OrdersView({
             type="button"
             onClick={handlePrintAll}
             disabled={filtered.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-medium transition-colors whitespace-nowrap disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-[10px] font-medium transition-colors whitespace-nowrap disabled:opacity-50"
           >
-            <Printer className="w-4 h-4" />
+            <Printer className="w-3.5 h-3.5" />
             প্রিন্ট
           </button>
           <button
             type="button"
             onClick={() => exportOrdersToCsv(filtered, forms, `orders-${new Date().toISOString().slice(0, 10)}.csv`)}
             disabled={filtered.length === 0}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors whitespace-nowrap disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-medium transition-colors whitespace-nowrap disabled:opacity-50"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-3.5 h-3.5" />
             Excel / CSV এক্সপোর্ট
           </button>
         </div>
@@ -261,7 +294,7 @@ export function OrdersView({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="UID, নাম, মোবাইল বা ইমেইল দিয়ে খুঁজুন..."
-            className="w-full pl-9 pr-4 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
+            className="w-full pl-9 pr-4 py-2 text-[10px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
           />
         </div>
 
@@ -269,7 +302,7 @@ export function OrdersView({
           value={formFilter}
           onChange={(e) => setFormFilter(e.target.value)}
           aria-label="ফর্ম নির্বাচন"
-          className="px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-100"
+          className="px-3 py-2 text-[10px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-100"
         >
           <option value="all">সকল ফর্ম ({orders.length})</option>
           {forms.map((f) => (
@@ -293,7 +326,7 @@ export function OrdersView({
                 key={s.id}
                 type="button"
                 onClick={() => setStatusFilter(s.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`px-3 py-1.5 text-[10px] font-medium rounded-md transition-colors whitespace-nowrap ${
                   statusFilter === s.id
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -348,7 +381,7 @@ export function OrdersView({
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
+          <div className="p-12 text-center text-[10px] text-slate-500 dark:text-slate-400">
             কোনো অর্ডার বা সাবমিশন পাওয়া যায়নি।
           </div>
         ) : viewMode === 'cards' ? (
@@ -363,7 +396,7 @@ export function OrdersView({
                     <button
                       type="button"
                       onClick={() => openDetails(order)}
-                      className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline truncate text-left"
+                      className="font-mono text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline truncate text-left"
                     >
                       {order.uidValue || order.id}
                     </button>
@@ -380,7 +413,7 @@ export function OrdersView({
                     </span>
                   </div>
 
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                     {order.formTitle}
                   </p>
 
@@ -389,7 +422,7 @@ export function OrdersView({
                       .filter(([fid, val]) => !isPasswordField(order, fid, val) && val !== order.uidValue)
                       .slice(0, 4)
                       .map(([fid, val]) => (
-                        <div key={fid} className="flex items-baseline justify-between gap-2 text-[11px]">
+                        <div key={fid} className="flex items-baseline justify-between gap-2 text-[10px]">
                           <span className="text-slate-400 truncate max-w-[44%] shrink-0">
                             {order.fieldLabels?.[fid] || fid}:
                           </span>
@@ -460,9 +493,9 @@ export function OrdersView({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-[10px]">
               <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-medium text-slate-500 dark:text-slate-400">
                   <th className="text-left px-5 py-3">UID / Order ID</th>
                   <th className="text-left px-4 py-3">ফর্ম</th>
                   <th className="text-left px-4 py-3">নাম / তথ্য</th>
@@ -479,22 +512,22 @@ export function OrdersView({
                     key={order.id}
                     className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                   >
-                    <td className="px-5 py-3 font-mono text-xs font-semibold text-teal-700 dark:text-teal-400 whitespace-nowrap">
+                    <td className="px-5 py-3 font-mono text-[10px] font-semibold text-teal-700 dark:text-teal-400 whitespace-nowrap">
                       {order.uidValue || order.id}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-700 dark:text-slate-300 max-w-[160px] truncate">
+                    <td className="px-4 py-3 text-[10px] text-slate-700 dark:text-slate-300 max-w-[160px] truncate">
                       {order.formTitle}
                     </td>
-                    <td className="px-4 py-3 text-slate-900 dark:text-slate-100 max-w-[180px] truncate">
+                    <td className="px-4 py-3 text-[10px] text-slate-900 dark:text-slate-100 max-w-[180px] truncate">
                       {getPrimarySummary(order)}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                    <td className="px-4 py-3 font-mono text-[10px] text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
                       {getMobileSummary(order)}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                    <td className="px-4 py-3 text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
                       {order.displayDateTime}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-xs font-semibold">
+                    <td className="px-4 py-3 whitespace-nowrap text-[10px] font-semibold">
                       <span
                         className={
                           order.status === 'approved'
@@ -507,7 +540,7 @@ export function OrdersView({
                         {getStatusLabelBn(order.status)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    <td className="px-4 py-3 text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {order.sheetSynced ? 'সিঙ্কড' : 'বাকি'}
                     </td>
                     <td className="px-5 py-3 whitespace-nowrap">
@@ -576,13 +609,13 @@ export function OrdersView({
           <div className="w-full max-w-2xl max-h-[90vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
               <div className="min-w-0">
-                <h3 className="text-base font-semibold text-slate-900 dark:text-white truncate">
+                <h3 className="text-[10px] font-semibold text-slate-900 dark:text-white truncate">
                   অর্ডার বিস্তারিত —{' '}
                   <span className="font-mono text-teal-700 dark:text-teal-400">
                     {selectedOrder.uidValue || selectedOrder.id}
                   </span>
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                   {selectedOrder.formTitle} · {selectedOrder.displayDateTime}
                 </p>
               </div>
@@ -610,7 +643,7 @@ export function OrdersView({
                           setSelectedOrder((prev) => (prev ? { ...prev, status: st } : null));
                         }
                       }}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                      className={`px-3 py-1.5 rounded-md text-[10px] font-medium border transition-colors ${
                         draftStatus === st
                           ? st === 'approved'
                             ? 'bg-emerald-600 text-white border-emerald-600'
@@ -627,7 +660,7 @@ export function OrdersView({
                 <button
                   type="button"
                   onClick={() => setEditMode((v) => !v)}
-                  className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                  className="text-[10px] font-medium text-teal-700 dark:text-teal-400 hover:underline"
                 >
                   {editMode ? 'এডিট বাতিল' : 'তথ্য এডিট করুন'}
                 </button>
@@ -648,7 +681,7 @@ export function OrdersView({
                       key={fid}
                       className={isFile || isPwd ? 'sm:col-span-2' : ''}
                     >
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">{label}</p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mb-1">{label}</p>
                       {isFile ? (
                         <div className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50">
                           {val.previewDataUrl && (
@@ -658,7 +691,7 @@ export function OrdersView({
                               className="w-20 h-20 rounded-md object-cover border border-slate-200 dark:border-slate-700"
                             />
                           )}
-                          <div className="text-xs space-y-0.5">
+                          <div className="text-[10px] space-y-0.5">
                             <p className="font-medium text-slate-800 dark:text-slate-100">
                               {val.name}
                             </p>
@@ -672,7 +705,7 @@ export function OrdersView({
                           <div className="flex items-center justify-between gap-2 flex-wrap">
                             <div className="flex items-center gap-2 min-w-0">
                               <KeyRound className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                              <span className="text-sm font-mono font-semibold text-slate-900 dark:text-white break-all">
+                              <span className="text-[10px] font-mono font-semibold text-slate-900 dark:text-white break-all">
                                 {isLegacyHash
                                   ? 'পুরোনো হ্যাশড পাসওয়ার্ড'
                                   : isRevealed
@@ -689,7 +722,7 @@ export function OrdersView({
                                     [fid]: !prev[fid],
                                   }))
                                 }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-[10px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
                               >
                                 {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                 {isRevealed ? 'লুকান' : 'দেখুন'}
@@ -706,12 +739,12 @@ export function OrdersView({
                                 setVerifyFeedback(null);
                               }}
                               placeholder="সঠিক পাসওয়ার্ড লিখে মিলিয়ে দেখুন..."
-                              className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                              className="flex-1 min-w-0 px-3 py-1.5 text-[10px] font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
                             />
                             <button
                               type="button"
                               onClick={() => handleVerifyPasswordMatch(selectedOrder, fid, val)}
-                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-medium whitespace-nowrap"
+                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-[10px] font-medium whitespace-nowrap"
                             >
                               পাসওয়ার্ড যাচাই
                             </button>
@@ -720,7 +753,7 @@ export function OrdersView({
                           {verifyFeedback && (
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
                               <p
-                                className={`text-xs font-semibold ${
+                                className={`text-[10px] font-semibold ${
                                   verifyFeedback.matched
                                     ? 'text-emerald-700 dark:text-emerald-400'
                                     : 'text-red-600 dark:text-red-400'
@@ -742,7 +775,7 @@ export function OrdersView({
                                       prev ? { ...prev, status: 'approved', notes: confirmNote } : null,
                                     );
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold whitespace-nowrap"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   অর্ডার কনফার্ম করুন
@@ -758,10 +791,10 @@ export function OrdersView({
                           onChange={(e) =>
                             setDraftData((prev) => ({ ...prev, [fid]: e.target.value }))
                           }
-                          className="w-full px-3 py-1.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                          className="w-full px-3 py-1.5 text-[10px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                         />
                       ) : (
-                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
+                        <p className="text-[10px] font-medium text-slate-900 dark:text-slate-100 break-words">
                           {formatValueForDisplay(val)}
                         </p>
                       )}
@@ -772,7 +805,7 @@ export function OrdersView({
 
               {/* Admin Notes */}
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                <label className="block text-[10px] font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                   অ্যাডমিন নোট
                 </label>
                 <textarea
@@ -780,7 +813,7 @@ export function OrdersView({
                   value={draftNotes}
                   onChange={(e) => setDraftNotes(e.target.value)}
                   placeholder="ডেলিভারি বা যাচাই সংক্রান্ত নোট লিখুন..."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 text-[10px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 />
               </div>
             </div>
@@ -789,16 +822,16 @@ export function OrdersView({
               <button
                 type="button"
                 onClick={() => handlePrintSingleOrder(selectedOrder)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[10px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
-                <Printer className="w-4 h-4" />
+                <Printer className="w-3.5 h-3.5" />
                 রসিদ প্রিন্ট
               </button>
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setSelectedOrder(null)}
-                  className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                  className="px-4 py-2 text-[10px] font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
                 >
                   বন্ধ করুন
                 </button>
@@ -806,7 +839,7 @@ export function OrdersView({
                   type="button"
                   onClick={handleSaveDetails}
                   disabled={savingDetail}
-                  className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60"
+                  className="px-4 py-2 text-[10px] font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60"
                 >
                   {savingDetail ? 'সংরক্ষণ হচ্ছে...' : 'পরিবর্তন সংরক্ষণ করুন'}
                 </button>
@@ -822,23 +855,23 @@ export function OrdersView({
           <div className="max-w-2xl mx-auto border border-slate-300 rounded-xl p-6 space-y-5">
             <div className="flex items-start justify-between gap-4 border-b border-slate-300 pb-4">
               <div>
-                <h1 className="text-xl font-bold text-slate-900">অর্ডার রসিদ</h1>
-                <p className="text-xs text-slate-600 mt-1">{printOrder.formTitle}</p>
+                <h1 className="text-[10px] font-bold text-slate-900">অর্ডার রসিদ</h1>
+                <p className="text-[10px] text-slate-600 mt-1">{printOrder.formTitle}</p>
               </div>
-              <div className="text-right text-xs space-y-0.5">
-                <p className="font-mono font-bold text-sm">{printOrder.uidValue || printOrder.id}</p>
+              <div className="text-right text-[10px] space-y-0.5">
+                <p className="font-mono font-bold text-[10px]">{printOrder.uidValue || printOrder.id}</p>
                 <p className="text-slate-600">{printOrder.displayDateTime}</p>
                 <p className="font-semibold">অবস্থা: {getStatusLabelBn(printOrder.status)}</p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 text-sm">
+            <div className="grid grid-cols-2 gap-4 text-[10px]">
               {Object.entries(printOrder.data || {}).map(([fid, val]) => {
                 const label = printOrder.fieldLabels?.[fid] || fid;
                 const isPwd = isPasswordField(printOrder, fid, val);
                 return (
                   <div key={fid} className="border-b border-slate-200 pb-2">
-                    <p className="text-[11px] text-slate-500">{label}</p>
+                    <p className="text-[10px] text-slate-500">{label}</p>
                     <p className="font-medium text-slate-900 break-words">
                       {isPwd ? '••••••••' : formatValueForDisplay(val)}
                     </p>
@@ -848,7 +881,7 @@ export function OrdersView({
             </div>
 
             {printOrder.notes && (
-              <div className="pt-2 text-xs">
+              <div className="pt-2 text-[10px]">
                 <p className="text-slate-500 font-semibold">অ্যাডমিন নোট:</p>
                 <p className="text-slate-800 mt-0.5">{printOrder.notes}</p>
               </div>
@@ -862,14 +895,14 @@ export function OrdersView({
           <div className="space-y-4">
             <div className="flex items-end justify-between border-b border-slate-300 pb-3">
               <div>
-                <h1 className="text-xl font-bold text-slate-900">অর্ডার ও সাবমিশন রিপোর্ট</h1>
-                <p className="text-xs text-slate-600 mt-0.5">
+                <h1 className="text-[10px] font-bold text-slate-900">অর্ডার ও সাবমিশন রিপোর্ট</h1>
+                <p className="text-[10px] text-slate-600 mt-0.5">
                   মোট অর্ডার: {filtered.length}টি · প্রিন্ট তারিখ: {new Date().toLocaleString('en-GB')}
                 </p>
               </div>
             </div>
 
-            <table className="w-full text-xs border-collapse">
+            <table className="w-full text-[10px] border-collapse">
               <thead>
                 <tr className="border-b border-slate-400 text-left">
                   <th className="py-2 pr-3">UID</th>

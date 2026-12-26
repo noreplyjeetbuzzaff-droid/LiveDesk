@@ -478,6 +478,43 @@ export async function saveTelegramConfigToServer(params: {
   }
 }
 
+export async function syncTelegramConfigsBulkToServer(
+  configs: Array<{
+    formId: string;
+    enabled: boolean;
+    botToken: string;
+    chatId: string;
+  }>,
+): Promise<number> {
+  if (configs.length === 0) return 0;
+  try {
+    const res = await fetch('/api/telegram/config-bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ configs }),
+    });
+    const data = await tryParseJson(res);
+    return res.ok && data?.ok ? Number(data.synced || 0) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function checkTelegramServerStatus(
+  formId: string,
+): Promise<{ configured: boolean; enabled: boolean }> {
+  try {
+    const res = await fetch(`/api/telegram/status?formId=${encodeURIComponent(formId)}`);
+    const data = await tryParseJson(res);
+    if (res.ok && data?.ok) {
+      return { configured: Boolean(data.configured), enabled: Boolean(data.enabled) };
+    }
+  } catch {
+    // ignore status check error
+  }
+  return { configured: false, enabled: false };
+}
+
 export async function testTelegramNotification(params: {
   botToken: string;
   chatId: string;
@@ -511,7 +548,7 @@ export async function testTelegramNotification(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: `✅ Telegram সংযোগ সফল হয়েছে!\nফর্ম: ${params.formTitle}\nসময়: ${formatDhakaDateTime(new Date())}`,
+        text: `✅ Telegram সংযোগ সফল হয়েছে!\n📋 ফর্ম: ${params.formTitle}\n🕒 সময়: ${formatDhakaDateTime(new Date())}`,
         disable_web_page_preview: true,
       }),
     });
@@ -526,20 +563,28 @@ export async function testTelegramNotification(params: {
 export async function triggerTelegramOrderAlert(params: {
   formId: string;
   formTitle: string;
+  submissionId?: string;
   uidValue: string;
   displayDateTime: string;
   data: Record<string, any>;
   fieldLabels: Record<string, string>;
   fields: Array<{ id: string; label?: string; type?: string }>;
-}): Promise<void> {
+}): Promise<{ ok: boolean; sent?: boolean; skipped?: boolean }> {
   try {
-    await fetch('/api/telegram/notify', {
+    const res = await fetch('/api/telegram/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
       body: JSON.stringify(params),
     });
+    const data = await tryParseJson(res);
+    if (res.ok && data) {
+      return { ok: Boolean(data.ok), sent: Boolean(data.sent), skipped: Boolean(data.skipped) };
+    }
+    return { ok: false };
   } catch {
     // Non-blocking so form submission always completes smoothly
+    return { ok: false };
   }
 }
 
