@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  FileText,
   Globe,
   Info,
   Loader2,
@@ -13,14 +14,16 @@ import {
   RotateCcw,
   Search,
   Send,
-  Share2,
   Smile,
   Trash2,
   Upload,
   X,
+  XCircle,
 } from 'lucide-react';
+import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
 import {
   ADMIN_QUICK_REPLIES,
+  closeLiveChatSession,
   DEFAULT_LIVE_CHAT_SETTINGS,
   deleteLiveChatSession,
   fetchLiveChatSettings,
@@ -36,6 +39,7 @@ import {
 } from '../lib/liveChatService';
 import { compressImageToDataUrl } from '../lib/validation';
 import type {
+  DynamicForm,
   LiveChatMessage,
   LiveChatSession,
   LiveChatSettings,
@@ -43,6 +47,7 @@ import type {
 } from '../types/form';
 
 interface AdminLiveChatViewProps {
+  forms: DynamicForm[];
   onNotify: (message: string, tone?: 'success' | 'error' | 'info') => void;
   onOpenStandaloneChat: () => void;
   onUnreadCountChange?: (count: number) => void;
@@ -64,6 +69,7 @@ const FILTER_TABS: Array<{ id: 'all' | LiveChatStatus; label: string }> = [
 ];
 
 export function AdminLiveChatView({
+  forms,
   onNotify,
   onOpenStandaloneChat,
   onUnreadCountChange,
@@ -82,6 +88,9 @@ export function AdminLiveChatView({
   const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
+  const [showFormPicker, setShowFormPicker] = useState(false);
+  const [formSearch, setFormSearch] = useState('');
+  const [closingChat, setClosingChat] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -93,6 +102,7 @@ export function AdminLiveChatView({
   const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [draftSettings, setDraftSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [savingSettings, setSavingSettings] = useState(false);
+  const previewAvatars = useMemo(() => pickRandomAgentAvatars(3), []);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -472,15 +482,15 @@ export function AdminLiveChatView({
                   <Globe className="w-4 h-4 text-white" />
                 </div>
                 <div className="flex items-center -space-x-1.5">
-                  <span className="w-5 h-5 rounded-full bg-rose-200 border border-white flex items-center justify-center text-[8px] font-bold text-rose-800">
-                    A
-                  </span>
-                  <span className="w-5 h-5 rounded-full bg-sky-200 border border-white flex items-center justify-center text-[8px] font-bold text-sky-800">
-                    R
-                  </span>
-                  <span className="w-5 h-5 rounded-full bg-emerald-500 border border-white flex items-center justify-center text-[8px] font-bold text-white">
-                    S
-                  </span>
+                  {previewAvatars.map((av) => (
+                    <img
+                      key={av.id}
+                      src={av.imageUrl}
+                      alt={av.name}
+                      referrerPolicy="no-referrer"
+                      className="w-5 h-5 rounded-full object-cover border border-white bg-slate-200"
+                    />
+                  ))}
                   <span className="w-5 h-5 rounded-full bg-white/95 border border-white flex items-center justify-center text-[7px] font-bold text-slate-700 tabular-nums">
                     +{draftSettings.extraAgentsCount}
                   </span>
@@ -922,17 +932,33 @@ export function AdminLiveChatView({
                   {activeSession.status !== 'resolved' ? (
                     <button
                       type="button"
-                      onClick={() => handleStatusChange(activeSession.id, 'resolved')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold transition-colors whitespace-nowrap"
+                      disabled={closingChat}
+                      onClick={async () => {
+                        setClosingChat(true);
+                        try {
+                          const av = getAgentAvatarForSeed(activeSession.id);
+                          await closeLiveChatSession(activeSession.id, 'admin', settings.agentLabel || av.name);
+                          onNotify('চ্যাটটি ক্লোজ করা হয়েছে।', 'success');
+                        } catch {
+                          onNotify('চ্যাট ক্লোজ করা যায়নি।', 'error');
+                        } finally {
+                          setClosingChat(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-60"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      সমাধান
+                      {closingChat ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <XCircle className="w-3.5 h-3.5" />
+                      )}
+                      চ্যাট ক্লোজ
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => handleStatusChange(activeSession.id, 'open')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold transition-colors whitespace-nowrap"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       পুনরায় খুলুন
@@ -1008,11 +1034,30 @@ export function AdminLiveChatView({
                       );
                     }
 
+                    const agentAvatar = getAgentAvatarForSeed(activeSession.id);
+                    const isFormLink = msg.messageType === 'form_link' && msg.formSlug;
+                    const formFullUrl = isFormLink
+                      ? `${window.location.origin}/form/${msg.formSlug}`
+                      : '';
+
+                    if (msg.sender === 'system' && msg.text.includes('ক্লোজ করেছেন')) {
+                      return (
+                        <div key={msg.id} className="text-center py-1">
+                          <span className="inline-block px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
+                            {msg.text}
+                          </span>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div key={msg.id} className="flex items-start gap-2.5">
-                        <div className="w-7 h-7 rounded-full bg-[#DDD6FE] text-[#4338CA] flex items-center justify-center shrink-0 mt-0.5">
-                          <Share2 className="w-3.5 h-3.5" />
-                        </div>
+                        <img
+                          src={agentAvatar.imageUrl}
+                          alt={agentAvatar.name}
+                          referrerPolicy="no-referrer"
+                          className="w-7 h-7 rounded-full object-cover border border-indigo-100 bg-slate-100 shrink-0 mt-0.5"
+                        />
                         <div className="max-w-[85%] sm:max-w-[74%] space-y-1">
                           <p className="text-[11px] font-medium text-slate-500">
                             {msg.senderName || settings.agentLabel}
@@ -1032,12 +1077,47 @@ export function AdminLiveChatView({
                                 />
                               </button>
                             )}
-                            <p>{msg.text}</p>
+                            {isFormLink ? (
+                              <div className="rounded-xl border border-[#C7D2FE] bg-[#F5F3FF] p-3 space-y-2 max-w-xs">
+                                <div className="flex items-start gap-2">
+                                  <div className="w-8 h-8 rounded-lg bg-[#6366F1] text-white flex items-center justify-center shrink-0">
+                                    <FileText className="w-4 h-4" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-slate-900 truncate">
+                                      {msg.formTitle || 'অনলাইন ফর্ম'}
+                                    </p>
+                                    <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
+                                      {msg.text}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 pt-1 border-t border-indigo-100">
+                                  <span className="text-[10px] font-mono text-[#4F46E5] truncate">
+                                    /form/{msg.formSlug}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(formFullUrl, `frm_${msg.id}`, 'ফর্ম লিংক কপি হয়েছে।')}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-indigo-200 text-[10px] font-semibold text-[#4F46E5] hover:bg-indigo-50 shrink-0"
+                                  >
+                                    {copiedKey === `frm_${msg.id}` ? (
+                                      <Check className="w-3 h-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                    কপি
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <p>{msg.text}</p>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 text-slate-400">
                             <button
                               type="button"
-                              onClick={() => handleCopy(msg.text, `msg_${msg.id}`, 'মেসেজ কপি হয়েছে।')}
+                              onClick={() => handleCopy(isFormLink ? formFullUrl : msg.text, `msg_${msg.id}`, 'কপি হয়েছে।')}
                               className="hover:text-slate-600 transition-colors"
                               title="কপি"
                             >
@@ -1110,78 +1190,189 @@ export function AdminLiveChatView({
                 </div>
               )}
 
-              {/* Exact LiveDesk Bottom Composer */}
-              <form
-                onSubmit={handleSendReply}
-                className="relative px-3 sm:px-4 py-2.5 border-t border-slate-200 bg-white shrink-0"
-              >
-                {showEmoji && (
-                  <div className="absolute bottom-14 right-16 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid grid-cols-6 gap-1 z-20">
-                    {EMOJI_LIST.map((em) => (
-                      <button
-                        key={em}
-                        type="button"
-                        onClick={() => {
-                          handleComposerChange(`${composerText}${em}`);
-                          setShowEmoji(false);
-                        }}
-                        className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base"
-                      >
-                        {em}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 focus-within:border-[#6366F1] focus-within:ring-2 focus-within:ring-[#6366F1]/15">
-                  <input
-                    type="text"
-                    value={composerText}
-                    onChange={(e) => handleComposerChange(e.target.value)}
-                    placeholder="Type a message"
-                    className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1"
-                  />
+              {/* Exact LiveDesk Bottom Composer + Send Form Link Picker */}
+              {activeSession.status === 'resolved' ? (
+                <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
+                  <p className="text-xs text-slate-600 font-medium">
+                    এই চ্যাটটি ক্লোজ করা হয়েছে। মেসেজ পাঠাতে পুনরায় খুলুন।
+                  </p>
                   <button
                     type="button"
-                    onClick={() => setShowEmoji((v) => !v)}
-                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors"
-                    title="ইমোজি"
+                    onClick={() => handleStatusChange(activeSession.id, 'open')}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#6366F1] text-white text-xs font-semibold whitespace-nowrap shrink-0"
                   >
-                    <Smile className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors"
-                    title="ছবি পাঠান"
-                  >
-                    <Upload className="w-4 h-4" />
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      handlePickImage(e.target.files?.[0] || null);
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    disabled={sending || (!composerText.trim() && !pendingImageDataUrl)}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-white transition-opacity disabled:opacity-45 shrink-0"
-                    style={{ backgroundColor: accent }}
-                    title="পাঠান"
-                  >
-                    {sending ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    পুনরায় খুলুন
                   </button>
                 </div>
-              </form>
+              ) : (
+                <form
+                  onSubmit={handleSendReply}
+                  className="relative px-3 sm:px-4 py-2.5 border-t border-slate-200 bg-white shrink-0"
+                >
+                  {showFormPicker && (
+                    <div className="absolute bottom-16 right-3 sm:right-14 w-72 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl p-2.5 z-30 space-y-2">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                        <span className="text-xs font-bold text-slate-900">
+                          ফর্ম লিংক পাঠান
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowFormPicker(false)}
+                          className="p-0.5 rounded hover:bg-slate-100 text-slate-400"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={formSearch}
+                        onChange={(e) => setFormSearch(e.target.value)}
+                        placeholder="ফর্ম খুঁজুন..."
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 text-slate-900 focus:outline-none focus:border-[#6366F1]"
+                      />
+                      <div className="max-h-52 overflow-y-auto divide-y divide-slate-100">
+                        {forms
+                          .filter((f) => {
+                            if (!f.isActive) return false;
+                            const q = formSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              f.title.toLowerCase().includes(q) ||
+                              f.name.toLowerCase().includes(q) ||
+                              f.slug.toLowerCase().includes(q)
+                            );
+                          })
+                          .map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              disabled={sending}
+                              onClick={async () => {
+                                setSending(true);
+                                setShowFormPicker(false);
+                                try {
+                                  await sendLiveChatMessage({
+                                    sessionId: activeSession.id,
+                                    sender: 'agent',
+                                    senderName: settings.agentLabel || 'Live Agent',
+                                    text: `অনুগ্রহ করে "${f.title}" ফর্মটি পূরণ করে সাবমিট করুন।`,
+                                    messageType: 'form_link',
+                                    formSlug: f.slug,
+                                    formTitle: f.title,
+                                  });
+                                  onNotify(`"${f.name}" ফর্ম লিংক পাঠানো হয়েছে।`, 'success');
+                                } catch {
+                                  onNotify('ফর্ম লিংক পাঠানো যায়নি।', 'error');
+                                } finally {
+                                  setSending(false);
+                                }
+                              }}
+                              className="w-full text-left py-2 px-1.5 hover:bg-[#F5F3FF] rounded-lg flex items-center justify-between gap-2 transition-colors"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-900 truncate">
+                                  {f.title}
+                                </p>
+                                <p className="text-[10px] text-slate-400 font-mono truncate">
+                                  /form/{f.slug}
+                                </p>
+                              </div>
+                              <Send className="w-3.5 h-3.5 text-[#6366F1] shrink-0" />
+                            </button>
+                          ))}
+                        {forms.filter((f) => f.isActive).length === 0 && (
+                          <p className="text-[11px] text-slate-500 text-center py-4">
+                            কোনো অ্যাক্টিভ ফর্ম নেই।
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {showEmoji && (
+                    <div className="absolute bottom-14 right-16 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid grid-cols-6 gap-1 z-20">
+                      {EMOJI_LIST.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => {
+                            handleComposerChange(`${composerText}${em}`);
+                            setShowEmoji(false);
+                          }}
+                          className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base"
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-1.5 sm:gap-2 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3 py-1.5 focus-within:border-[#6366F1] focus-within:ring-2 focus-within:ring-[#6366F1]/15">
+                    <input
+                      type="text"
+                      value={composerText}
+                      onChange={(e) => handleComposerChange(e.target.value)}
+                      placeholder="Type a message"
+                      className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowFormPicker((v) => !v);
+                        setShowEmoji(false);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#4F46E5] bg-[#EDE9FE] hover:bg-[#DDD6FE] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      title="ফর্ম লিংক পাঠান"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">ফর্ম পাঠান</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowEmoji((v) => !v);
+                        setShowFormPicker(false);
+                      }}
+                      className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors"
+                      title="ইমোজি"
+                    >
+                      <Smile className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors"
+                      title="ছবি পাঠান"
+                    >
+                      <Upload className="w-4 h-4" />
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        handlePickImage(e.target.files?.[0] || null);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={sending || (!composerText.trim() && !pendingImageDataUrl)}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-white transition-opacity disabled:opacity-45 shrink-0"
+                      style={{ backgroundColor: accent }}
+                      title="পাঠান"
+                    >
+                      {sending ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </form>
+              )}
             </>
           )}
         </section>

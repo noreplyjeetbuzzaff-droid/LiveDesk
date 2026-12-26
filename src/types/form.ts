@@ -198,7 +198,7 @@ export type AdminNavSection =
 
 export type LiveChatStatus = 'open' | 'pending' | 'resolved';
 export type LiveChatSender = 'visitor' | 'agent' | 'system';
-export type LiveChatMessageType = 'text' | 'btn' | 'image' | 'checklist';
+export type LiveChatMessageType = 'text' | 'btn' | 'image' | 'checklist' | 'form_link';
 
 export interface LiveChatSession {
   id: string;
@@ -226,6 +226,8 @@ export interface LiveChatMessage {
   text: string;
   messageType: LiveChatMessageType;
   imageDataUrl?: string;
+  formSlug?: string;
+  formTitle?: string;
   createdAt?: any;
 }
 

@@ -1107,6 +1107,10 @@ export default function App() {
       <LiveChatWidgetView
         scopeKey="standalone"
         formTitle="লাইভ সাপোর্ট চ্যাট"
+        currentUser={user}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((v) => !v)}
+        onSignIn={handleGoogleSignIn}
       />
     );
   }
@@ -1513,6 +1517,7 @@ export default function App() {
 
           {nav === 'livechat' && (
             <AdminLiveChatView
+              forms={forms}
               onNotify={notify}
               onOpenStandaloneChat={navigateToLiveChat}
               onUnreadCountChange={setLiveChatUnread}

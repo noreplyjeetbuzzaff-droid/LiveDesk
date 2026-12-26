@@ -228,7 +228,8 @@ service cloud.firestore {
           'id', 'sessionId', 'sender', 'senderName', 'text', 'messageType', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'sessionId', 'sender', 'senderName', 'text', 'messageType', 'imageDataUrl', 'createdAt'
+          'id', 'sessionId', 'sender', 'senderName', 'text', 'messageType',
+          'imageDataUrl', 'formSlug', 'formTitle', 'createdAt'
         ]) &&
         data.id == messageId &&
         isValidId(data.id) &&
@@ -237,8 +238,10 @@ service cloud.firestore {
         data.sender in ['visitor', 'agent', 'system'] &&
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
         data.text is string && data.text.size() <= 2000 &&
-        data.messageType in ['text', 'btn', 'image', 'checklist'] &&
+        data.messageType in ['text', 'btn', 'image', 'checklist', 'form_link'] &&
         isValidOptString(data, 'imageDataUrl', 160000) &&
+        (!('formSlug' in data) || isValidSlug(data.formSlug)) &&
+        isValidOptString(data, 'formTitle', 180) &&
         data.createdAt is timestamp;
     }
 
@@ -404,9 +407,9 @@ service cloud.firestore {
             'status', 'lastMessage', 'lastSender', 'unreadByAdmin', 'unreadByVisitor',
             'agentTyping', 'topic', 'visitorName', 'visitorContact', 'updatedAt'
           ])) ||
-          (incoming().status == existing().status &&
+          ((incoming().status == existing().status || (existing().status != 'resolved' && incoming().status == 'resolved')) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'lastMessage', 'lastSender', 'unreadByAdmin', 'unreadByVisitor',
+              'status', 'lastMessage', 'lastSender', 'unreadByAdmin', 'unreadByVisitor',
               'visitorTyping', 'topic', 'visitorContact', 'visitorName', 'updatedAt'
             ]))
         );
@@ -422,7 +425,7 @@ service cloud.firestore {
           isValidLiveChatMessage(incoming(), sessionId, messageId) &&
           incoming().createdAt == request.time &&
           existsAfter(/databases/$(database)/documents/liveChats/$(sessionId)) && (
-            isAdmin() || incoming().sender in ['visitor', 'system']
+            isAdmin() || (incoming().sender in ['visitor', 'system'] && incoming().messageType != 'form_link')
           );
         allow update: if false;
         allow delete: if isAdmin() && isValidSessionId(sessionId) && isValidId(messageId);

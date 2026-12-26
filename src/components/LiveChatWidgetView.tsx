@@ -3,18 +3,22 @@ import {
   ArrowLeft,
   Check,
   Copy,
+  FileText,
   Globe,
   Loader2,
   MessageCircle,
   RotateCcw,
   Send,
-  Share2,
   Smile,
   Upload,
   X,
+  XCircle,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
 import {
   clearVisitorSessionId,
+  closeLiveChatSession,
   createLiveChatSession,
   DEFAULT_LIVE_CHAT_SETTINGS,
   fetchLiveChatSettings,
@@ -34,12 +38,17 @@ import type {
   LiveChatSession,
   LiveChatSettings,
 } from '../types/form';
+import { PublicFormView } from './PublicFormView';
 
 interface LiveChatWidgetViewProps {
   scopeKey?: string;
   formId?: string;
   formTitle?: string;
   onClose?: () => void;
+  currentUser?: User | null;
+  darkMode?: boolean;
+  onToggleTheme?: () => void;
+  onSignIn?: () => Promise<void>;
 }
 
 type WidgetScreen = 'welcome' | 'prechat' | 'chat';
@@ -175,6 +184,10 @@ export function LiveChatWidgetView({
   formId,
   formTitle = 'লাইভ সাপোর্ট চ্যাট',
   onClose,
+  currentUser = null,
+  darkMode = false,
+  onToggleTheme,
+  onSignIn,
 }: LiveChatWidgetViewProps) {
   const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [screen, setScreen] = useState<WidgetScreen>('welcome');
@@ -199,6 +212,17 @@ export function LiveChatWidgetView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeButtons, setActiveButtons] = useState<QuickBtn[] | null>(null);
   const [buttonsForMessageId, setButtonsForMessageId] = useState<string | null>(null);
+  const [openFormSlug, setOpenFormSlug] = useState<string | null>(null);
+  const [openFormTitle, setOpenFormTitle] = useState<string>('');
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+  const [closingChat, setClosingChat] = useState(false);
+
+  // Pick 3 random agent portraits whenever the widget opens
+  const welcomeAvatars = useMemo(() => pickRandomAgentAvatars(3), []);
+  const assignedAgent = useMemo(
+    () => getAgentAvatarForSeed(sessionId || welcomeAvatars[0]?.id || 'default'),
+    [sessionId, welcomeAvatars],
+  );
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -461,19 +485,22 @@ export function LiveChatWidgetView({
                   <Globe className="w-6 h-6 text-white" />
                 </div>
                 <div className="flex items-center -space-x-2">
-                  <span className="w-9 h-9 rounded-full bg-rose-200 border-2 border-white flex items-center justify-center text-xs font-bold text-rose-800 relative">
-                    A
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-slate-300 border border-white" />
-                  </span>
-                  <span className="w-9 h-9 rounded-full bg-sky-200 border-2 border-white flex items-center justify-center text-xs font-bold text-sky-800 relative">
-                    R
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white" />
-                  </span>
-                  <span className="w-9 h-9 rounded-full bg-emerald-600 border-2 border-white flex items-center justify-center text-xs font-bold text-white relative">
-                    S
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-slate-300 border border-white" />
-                  </span>
-                  <span className="w-9 h-9 rounded-full bg-white/95 border-2 border-white flex items-center justify-center text-[11px] font-bold text-slate-700 tabular-nums shadow-sm">
+                  {welcomeAvatars.map((av, idx) => (
+                    <span key={av.id} className="relative inline-block">
+                      <img
+                        src={av.imageUrl}
+                        alt={av.name}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-full object-cover border-2 border-white bg-slate-200 shadow-sm"
+                      />
+                      <span
+                        className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-white ${
+                          idx === 1 && settings.isOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                        }`}
+                      />
+                    </span>
+                  ))}
+                  <span className="w-9 h-9 rounded-full bg-white/95 border-2 border-white flex items-center justify-center text-[11px] font-bold text-slate-700 tabular-nums shadow-sm relative z-10">
                     +{settings.extraAgentsCount}
                   </span>
                 </div>
@@ -641,16 +668,19 @@ export function LiveChatWidgetView({
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
-                <div className="w-8 h-8 rounded-lg bg-[#2596FF] flex items-center justify-center shrink-0">
-                  <Globe className="w-5 h-5 text-white" />
-                </div>
+                <img
+                  src={assignedAgent.imageUrl}
+                  alt={assignedAgent.name}
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-full object-cover border border-indigo-200 bg-slate-100 shrink-0"
+                />
                 <div className="min-w-0">
-                  <p className="text-[15px] font-bold text-slate-900 truncate leading-tight">
-                    {brand}
+                  <p className="text-[14px] font-bold text-slate-900 truncate leading-tight">
+                    {brand} · {assignedAgent.name}
                   </p>
                   <p className="text-[10px] text-slate-500 truncate">
                     {sessionData?.status === 'resolved'
-                      ? 'সমাধান হয়েছে'
+                      ? 'চ্যাট ক্লোজ করা হয়েছে'
                       : settings.isOnline
                       ? 'লাইভ সাপোর্ট সংযুক্ত'
                       : 'অফলাইন'}
@@ -658,6 +688,17 @@ export function LiveChatWidgetView({
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {sessionData?.status !== 'resolved' && sessionId && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCloseOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-semibold transition-colors whitespace-nowrap"
+                    title="চ্যাট ক্লোজ করুন"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    ক্লোজ
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleRestartChat}
@@ -714,15 +755,29 @@ export function LiveChatWidgetView({
                   }
 
                   const showBtns = activeButtons && buttonsForMessageId === msg.id;
+                  const isFormLink = msg.messageType === 'form_link' && msg.formSlug;
+
+                  if (msg.sender === 'system' && msg.text.includes('ক্লোজ করেছেন')) {
+                    return (
+                      <div key={msg.id} className="text-center py-1">
+                        <span className="inline-block px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
+                          {msg.text}
+                        </span>
+                      </div>
+                    );
+                  }
 
                   return (
                     <div key={msg.id} className="flex items-start gap-2.5">
-                      <div className="w-7 h-7 rounded-full bg-[#DDD6FE] text-[#4338CA] flex items-center justify-center shrink-0 mt-0.5">
-                        <Share2 className="w-3.5 h-3.5" />
-                      </div>
+                      <img
+                        src={assignedAgent.imageUrl}
+                        alt={assignedAgent.name}
+                        referrerPolicy="no-referrer"
+                        className="w-7 h-7 rounded-full object-cover border border-indigo-100 bg-slate-100 shrink-0 mt-0.5"
+                      />
                       <div className="max-w-[84%] space-y-2">
                         <p className="text-[11px] font-medium text-slate-500">
-                          {msg.senderName || settings.agentLabel}
+                          {msg.senderName || `${brand} · ${assignedAgent.name}`}
                         </p>
                         <div className="text-[13px] text-slate-900 leading-relaxed whitespace-pre-wrap break-words space-y-2">
                           {msg.imageDataUrl && (
@@ -733,7 +788,39 @@ export function LiveChatWidgetView({
                               className="max-h-52 w-auto rounded-xl object-contain bg-slate-50 border border-slate-200"
                             />
                           )}
-                          <p>{msg.text}</p>
+                          {isFormLink ? (
+                            <div className="rounded-xl border border-[#C7D2FE] bg-[#F5F3FF] p-3.5 space-y-2.5 shadow-sm">
+                              <div className="flex items-start gap-2.5">
+                                <div
+                                  className="w-9 h-9 rounded-lg text-white flex items-center justify-center shrink-0"
+                                  style={{ backgroundColor: accent }}
+                                >
+                                  <FileText className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-slate-900">
+                                    {msg.formTitle || 'অনলাইন ফর্ম'}
+                                  </p>
+                                  <p className="text-[11px] text-slate-600 leading-snug mt-0.5">
+                                    {msg.text}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenFormSlug(msg.formSlug || null);
+                                  setOpenFormTitle(msg.formTitle || 'ফর্ম পূরণ');
+                                }}
+                                className="w-full py-2 px-3 rounded-lg text-white text-xs font-bold transition-opacity hover:opacity-95"
+                                style={{ backgroundColor: accent }}
+                              >
+                                ফর্ম খুলুন ও সাবমিট করুন
+                              </button>
+                            </div>
+                          ) : (
+                            <p>{msg.text}</p>
+                          )}
                         </div>
 
                         {showBtns && (
@@ -827,80 +914,178 @@ export function LiveChatWidgetView({
               </div>
             )}
 
-            <form
-              onSubmit={handleSendMessage}
-              className="relative px-3.5 py-3 border-t border-slate-100 bg-white shrink-0"
-            >
-              {showEmoji && (
-                <div className="absolute bottom-16 right-12 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid grid-cols-6 gap-1 z-20">
-                  {EMOJI_LIST.map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      onClick={() => {
-                        handleComposerChange(`${composerText}${em}`);
-                        setShowEmoji(false);
-                      }}
-                      className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base"
-                    >
-                      {em}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 focus-within:border-[#6366F1] focus-within:ring-2 focus-within:ring-[#6366F1]/15">
-                <input
-                  type="text"
-                  value={composerText}
-                  onChange={(e) => handleComposerChange(e.target.value)}
-                  placeholder="Type a message"
-                  className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1"
-                />
+            {sessionData?.status === 'resolved' ? (
+              <div className="px-4 py-3.5 border-t border-slate-200 bg-slate-50 text-center space-y-2.5 shrink-0">
+                <p className="text-xs font-semibold text-slate-700">
+                  এই চ্যাটটি ক্লোজ করা হয়েছে। নতুন সহায়তার জন্য আবার শুরু করুন।
+                </p>
                 <button
                   type="button"
-                  onClick={() => setShowEmoji((v) => !v)}
-                  className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100"
-                  title="ইমোজি"
-                >
-                  <Smile className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100"
-                  title="স্ক্রিনশট আপলোড"
-                >
-                  <Upload className="w-4 h-4" />
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    handlePickImage(e.target.files?.[0] || null);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="submit"
-                  disabled={sending || (!composerText.trim() && !pendingImageDataUrl)}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white transition-opacity disabled:opacity-45 shrink-0"
+                  onClick={handleRestartChat}
+                  className="w-full py-2.5 rounded-full text-white text-xs font-bold shadow-sm hover:opacity-95 transition-opacity"
                   style={{ backgroundColor: accent }}
-                  aria-label="পাঠান"
                 >
-                  {sending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
+                  নতুন চ্যাট শুরু করুন
                 </button>
               </div>
-            </form>
+            ) : (
+              <form
+                onSubmit={handleSendMessage}
+                className="relative px-3.5 py-3 border-t border-slate-100 bg-white shrink-0"
+              >
+                {showEmoji && (
+                  <div className="absolute bottom-16 right-12 bg-white border border-slate-200 rounded-xl shadow-lg p-2 grid grid-cols-6 gap-1 z-20">
+                    {EMOJI_LIST.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => {
+                          handleComposerChange(`${composerText}${em}`);
+                          setShowEmoji(false);
+                        }}
+                        className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 focus-within:border-[#6366F1] focus-within:ring-2 focus-within:ring-[#6366F1]/15">
+                  <input
+                    type="text"
+                    value={composerText}
+                    onChange={(e) => handleComposerChange(e.target.value)}
+                    placeholder="Type a message"
+                    className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEmoji((v) => !v)}
+                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100"
+                    title="ইমোজি"
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100"
+                    title="স্ক্রিনশট আপলোড"
+                  >
+                    <Upload className="w-4 h-4" />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      handlePickImage(e.target.files?.[0] || null);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || (!composerText.trim() && !pendingImageDataUrl)}
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-white transition-opacity disabled:opacity-45 shrink-0"
+                    style={{ backgroundColor: accent }}
+                    aria-label="পাঠান"
+                  >
+                    {sending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         )}
       </div>
+
+      {/* Close Chat Confirmation Modal */}
+      {confirmCloseOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/55 flex items-center justify-center p-4">
+          <div className="w-full max-w-xs bg-white rounded-2xl p-5 space-y-4 shadow-xl border border-slate-200">
+            <h3 className="text-sm font-bold text-slate-900">চ্যাট ক্লোজ করবেন?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              ক্লোজ করলে এই কনভারসেশনটি বন্ধ হয়ে যাবে। প্রয়োজনে পরে নতুন চ্যাট শুরু করতে পারবেন।
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={closingChat}
+                onClick={() => setConfirmCloseOpen(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={closingChat}
+                onClick={async () => {
+                  if (!sessionId) return;
+                  setClosingChat(true);
+                  try {
+                    await closeLiveChatSession(
+                      sessionId,
+                      'visitor',
+                      sessionData?.visitorName || 'কাস্টমার',
+                    );
+                    setConfirmCloseOpen(false);
+                  } catch {
+                    setErrorMsg('চ্যাট ক্লোজ করা যায়নি। আবার চেষ্টা করুন।');
+                  } finally {
+                    setClosingChat(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {closingChat && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                ক্লোজ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Embedded Full-Screen Public Form Overlay for Admin-Sent Form Links */}
+      {openFormSlug && (
+        <div className="fixed inset-0 z-50 bg-white flex flex-col">
+          <div className="h-12 px-3 sm:px-5 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setOpenFormSlug(null)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4F46E5] hover:text-[#4338CA]"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              চ্যাটে ফিরুন
+            </button>
+            <span className="text-xs font-bold text-slate-900 truncate">
+              {openFormTitle}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpenFormSlug(null)}
+              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              aria-label="বন্ধ করুন"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            <PublicFormView
+              slug={openFormSlug}
+              currentUser={currentUser}
+              darkMode={darkMode}
+              onToggleTheme={onToggleTheme || (() => {})}
+              onSignIn={onSignIn || (async () => {})}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

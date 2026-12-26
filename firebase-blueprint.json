@@ -155,8 +155,10 @@
         "sender": { "type": "string", "enum": ["visitor", "agent", "system"] },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "text": { "type": "string", "maxLength": 2000 },
-        "messageType": { "type": "string", "enum": ["text", "btn", "image", "checklist"] },
+        "messageType": { "type": "string", "enum": ["text", "btn", "image", "checklist", "form_link"] },
         "imageDataUrl": { "type": "string", "maxLength": 160000 },
+        "formSlug": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "formTitle": { "type": "string", "maxLength": 180 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "sessionId", "sender", "senderName", "text", "messageType", "createdAt"]

@@ -330,6 +330,8 @@ export async function sendLiveChatMessage(params: {
   text: string;
   messageType?: LiveChatMessageType;
   imageDataUrl?: string;
+  formSlug?: string;
+  formTitle?: string;
   topic?: string;
   updateSessionUnread?: boolean;
 }): Promise<string> {
@@ -352,6 +354,12 @@ export async function sendLiveChatMessage(params: {
     };
     if (params.imageDataUrl && params.imageDataUrl.length <= 160000) {
       msgPayload.imageDataUrl = params.imageDataUrl;
+    }
+    if (params.formSlug && /^[a-zA-Z0-9_\-]{2,64}$/.test(params.formSlug)) {
+      msgPayload.formSlug = params.formSlug;
+    }
+    if (params.formTitle) {
+      msgPayload.formTitle = params.formTitle.trim().slice(0, 180);
     }
     batch.set(msgRef, msgPayload);
 
@@ -413,6 +421,42 @@ export async function updateLiveChatStatus(sessionId: string, status: LiveChatSt
       unreadByAdmin: 0,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function closeLiveChatSession(
+  sessionId: string,
+  closedBy: 'admin' | 'visitor',
+  senderName: string,
+): Promise<void> {
+  const path = `liveChats/${sessionId}`;
+  const noticeText =
+    closedBy === 'admin'
+      ? 'সাপোর্ট এজেন্ট এই চ্যাটটি ক্লোজ করেছেন।'
+      : 'কাস্টমার এই চ্যাটটি ক্লোজ করেছেন।';
+  const msgId = generateMessageId();
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'liveChats', sessionId), {
+      status: 'resolved',
+      lastMessage: noticeText,
+      lastSender: 'system',
+      visitorTyping: false,
+      ...(closedBy === 'admin' ? { agentTyping: false, unreadByAdmin: 0 } : {}),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'liveChats', sessionId, 'messages', msgId), {
+      id: msgId,
+      sessionId,
+      sender: 'system',
+      senderName: (senderName || 'Live Support').trim().slice(0, 100),
+      text: noticeText,
+      messageType: 'text',
+      createdAt: serverTimestamp(),
+    });
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
