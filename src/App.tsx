@@ -38,9 +38,11 @@ import {
   DEFAULT_SPREADSHEET_URL,
   fetchSpreadsheetMetadata,
   resolveAppsScriptUrl,
+  syncLiveChatSheetConfigToServer,
   syncSheetHeaders,
   syncSubmissionsBatchToSheet,
   syncTelegramConfigsBulkToServer,
+  syncTelegramPublicFormsToServer,
   updateSheetRowStatus,
 } from './lib/api';
 import {
@@ -76,7 +78,7 @@ import {
   updateOrderStatus,
 } from './lib/firestoreService';
 import type { FormTemplate } from './lib/templates';
-import { subscribeAdminLiveChats } from './lib/liveChatService';
+import { fetchLiveChatSettings, subscribeAdminLiveChats } from './lib/liveChatService';
 import { generateSafeSlug } from './lib/validation';
 import type {
   AdminNavSection,
@@ -246,6 +248,21 @@ export default function App() {
       ]);
       setForms(loadedForms);
       setSettings(loadedSettings);
+      // Sync active public forms so Telegram inline buttons & /send commands work immediately
+      const activePublic = loadedForms
+        .filter((f) => f.isActive && f.isPublic && f.slug)
+        .slice(0, 20)
+        .map((f) => ({ slug: f.slug, title: f.title || f.name || f.slug }));
+      syncTelegramPublicFormsToServer(activePublic).catch(() => {});
+      fetchLiveChatSettings()
+        .then((lc) =>
+          syncLiveChatSheetConfigToServer({
+            enabled: lc.sheetSyncEnabled !== false,
+            sheetTitle: lc.sheetTitle || 'Live Chat SMS',
+            appsScriptUrl: lc.sheetAppsScriptUrl || loadedSettings?.appsScriptUrl || '',
+          }),
+        )
+        .catch(() => {});
       if (loadedForms.length > 0) {
         const loadedOrders = await fetchAllOrdersAcrossForms(loadedForms, 80);
         setOrders(loadedOrders);

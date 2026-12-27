@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   FileText,
   Globe,
   Info,
@@ -26,8 +27,14 @@ import {
 } from 'lucide-react';
 import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
 import {
+  ackTelegramFormCommand,
   checkLiveChatTelegramStatus,
+  logLiveChatSmsToSheet,
+  pollTelegramFormCommandsForAdmin,
   saveTelegramConfigToServer,
+  syncLiveChatSheetConfigToServer,
+  syncTelegramPublicFormsToServer,
+  testLiveChatSheetConnection,
   testTelegramNotification,
 } from '../lib/api';
 import {
@@ -133,6 +140,8 @@ export function AdminLiveChatView({
   const [tgSaving, setTgSaving] = useState(false);
   const [tgTesting, setTgTesting] = useState(false);
   const [tgEnvActive, setTgEnvActive] = useState(false);
+  const [savingSheetCfg, setSavingSheetCfg] = useState(false);
+  const [testingSheetCfg, setTestingSheetCfg] = useState(false);
   const previewAvatars = useMemo(() => pickRandomAgentAvatars(3), []);
   const activePublicForms = useMemo(
     () => forms.filter((f) => f.isActive && f.isPublic),
@@ -143,6 +152,7 @@ export function AdminLiveChatView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef<boolean>(false);
+  const handledTgCmdsRef = useRef<Set<string>>(new Set());
 
   const standaloneChatUrl = useMemo(() => {
     try {
@@ -159,6 +169,11 @@ export function AdminLiveChatView({
       if (!active) return;
       setSettings(cfg);
       setDraftSettings(cfg);
+      syncLiveChatSheetConfigToServer({
+        enabled: cfg.sheetSyncEnabled !== false,
+        sheetTitle: cfg.sheetTitle || 'Live Chat SMS',
+        appsScriptUrl: cfg.sheetAppsScriptUrl || '',
+      }).catch(() => {});
     });
     fetchFormTelegramConfig('livechat_alerts').then((cfg) => {
       if (!active) return;
@@ -181,6 +196,62 @@ export function AdminLiveChatView({
       active = false;
     };
   }, []);
+
+  // Keep server Telegram inline-button form registry in sync with active public forms
+  useEffect(() => {
+    const payload = activePublicForms.slice(0, 20).map((f) => ({
+      slug: f.slug,
+      title: f.title || f.name || f.slug,
+    }));
+    syncTelegramPublicFormsToServer(payload).catch(() => {});
+  }, [activePublicForms]);
+
+  // Poll pending form-send commands triggered from Telegram inline buttons / /send commands
+  useEffect(() => {
+    let active = true;
+    const processPending = async () => {
+      const cmds = await pollTelegramFormCommandsForAdmin();
+      if (!active || cmds.length === 0) return;
+      for (const cmd of cmds) {
+        if (!cmd.sessionId || cmd.sessionId.startsWith('formchat_')) continue;
+        if (handledTgCmdsRef.current.has(cmd.commandId)) continue;
+        handledTgCmdsRef.current.add(cmd.commandId);
+        try {
+          await sendLiveChatMessage({
+            sessionId: cmd.sessionId,
+            sender: 'agent',
+            senderName: settings.agentLabel || 'Live Agent',
+            text: cmd.prompt,
+            messageType: 'form_link',
+            formSlug: cmd.formSlug,
+            formTitle: cmd.formTitle,
+          });
+          logLiveChatSmsToSheet({
+            sessionId: cmd.sessionId,
+            sender: 'agent',
+            senderName: settings.agentLabel || 'Live Agent',
+            topic: 'Telegram থেকে ফর্ম পাঠানো',
+            messageType: 'form_link',
+            text: cmd.prompt,
+            formTitle: cmd.formTitle,
+            sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+            sheetTitle: settings.sheetTitle || 'Live Chat SMS',
+            appsScriptUrl: settings.sheetAppsScriptUrl || '',
+          }).catch(() => {});
+          await ackTelegramFormCommand(cmd.commandId, cmd.sessionId);
+          onNotify(`Telegram থেকে "${cmd.formTitle}" ফর্ম লাইভ চ্যাটে পাঠানো হয়েছে।`, 'success');
+        } catch {
+          handledTgCmdsRef.current.delete(cmd.commandId);
+        }
+      }
+    };
+    processPending();
+    const timer = window.setInterval(processPending, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [settings.agentLabel, settings.sheetAppsScriptUrl, settings.sheetSyncEnabled, settings.sheetTitle, onNotify]);
 
   // Live subscribe to admin inbox sessions
   useEffect(() => {
@@ -313,6 +384,19 @@ export function AdminLiveChatView({
         messageType: override ? override.type : img ? 'image' : 'text',
         ...(img ? { imageDataUrl: img } : {}),
       });
+      logLiveChatSmsToSheet({
+        sessionId: activeSession.id,
+        sender: 'agent',
+        senderName: settings.agentLabel || 'Live Agent',
+        visitorContact: activeSession.visitorContact || '',
+        topic: activeSession.topic || 'সাধারণ সাপোর্ট',
+        messageType: override ? override.type : img ? 'image' : 'text',
+        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        formTitle: activeSession.formTitle || 'লাইভ চ্যাট',
+        sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+        sheetTitle: settings.sheetTitle || 'Live Chat SMS',
+        appsScriptUrl: settings.sheetAppsScriptUrl || '',
+      }).catch(() => {});
       if (!override) {
         setComposerText('');
         setPendingImageDataUrl(null);
@@ -443,7 +527,48 @@ export function AdminLiveChatView({
     welcomeAutoFormTitle: src.welcomeAutoFormTitle || '',
     welcomeAutoFormPrompt: src.welcomeAutoFormPrompt || '',
     autoFormRules: src.autoFormRules || [],
+    sheetSyncEnabled: src.sheetSyncEnabled !== false,
+    sheetTitle: src.sheetTitle || 'Live Chat SMS',
+    sheetAppsScriptUrl: src.sheetAppsScriptUrl || '',
   });
+
+  const handleSaveLiveChatSheetSettings = async () => {
+    if (savingSheetCfg) return;
+    setSavingSheetCfg(true);
+    try {
+      const payload = buildFullSettingsPayload(draftSettings);
+      await saveLiveChatSettings(payload);
+      await syncLiveChatSheetConfigToServer({
+        enabled: payload.sheetSyncEnabled !== false,
+        sheetTitle: payload.sheetTitle || 'Live Chat SMS',
+        appsScriptUrl: payload.sheetAppsScriptUrl || '',
+      });
+      setSettings({ ...draftSettings });
+      onNotify('লাইভ চ্যাট Google Sheet সেটিংস সেভ হয়েছে।', 'success');
+    } catch {
+      onNotify('Google Sheet সেটিংস সেভ করা যায়নি।', 'error');
+    } finally {
+      setSavingSheetCfg(false);
+    }
+  };
+
+  const handleTestLiveChatSheet = async () => {
+    if (testingSheetCfg) return;
+    setTestingSheetCfg(true);
+    try {
+      const res = await testLiveChatSheetConnection({
+        sheetTitle: draftSettings.sheetTitle || 'Live Chat SMS',
+        appsScriptUrl: draftSettings.sheetAppsScriptUrl || '',
+      });
+      if (res.ok) {
+        onNotify(`"${res.sheetTitle || 'Live Chat SMS'}" ট্যাবে টেস্ট সারি পাঠানো হয়েছে!`, 'success');
+      } else {
+        onNotify(res.error || 'টেস্ট সারি পাঠানো যায়নি।', 'error');
+      }
+    } finally {
+      setTestingSheetCfg(false);
+    }
+  };
 
   const handleSaveWidgetSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1099,8 +1224,8 @@ export function AdminLiveChatView({
             </div>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
               {tgEnvActive
-                ? 'সার্ভার সিক্রেট থেকে Telegram নোটিফিকেশন সক্রিয় আছে।'
-                : 'কাস্টমার নতুন মেসেজ পাঠালে সাথে সাথে আপনার Telegram-এ নোটিফিকেশন যাবে।'}
+                ? 'সার্ভার সিক্রেট থেকে চালু আছে। প্রতিটি মেসেজের বাটন বা /forms কমান্ড দিয়ে সরাসরি ফর্ম পাঠাতে পারবেন।'
+                : 'কাস্টমার মেসেজ পাঠালে Telegram-এ অ্যালার্ট যাবে এবং বাটন বা /forms দিয়ে ফর্ম পাঠানো যাবে।'}
             </p>
             <div>
               <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
@@ -1156,6 +1281,85 @@ export function AdminLiveChatView({
               </button>
             </div>
           </form>
+
+          {/* Live Chat Google Sheet Auto-Save Card */}
+          <div className="pt-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  Google Sheet অটো-সেভ
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraftSettings((p) => ({
+                    ...p,
+                    sheetSyncEnabled: p.sheetSyncEnabled === false ? true : false,
+                  }))
+                }
+                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors shrink-0 ${
+                  draftSettings.sheetSyncEnabled !== false
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {draftSettings.sheetSyncEnabled !== false ? 'চালু' : 'বন্ধ'}
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              কাস্টমার ও এজেন্টের প্রতিটি লাইভ চ্যাট SMS স্বয়ংক্রিয়ভাবে নিচের Google Sheet ট্যাবে জমা হবে।
+            </p>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                ওয়ার্কশিট ট্যাবের নাম
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={draftSettings.sheetTitle ?? 'Live Chat SMS'}
+                onChange={(e) => setDraftSettings((p) => ({ ...p, sheetTitle: e.target.value }))}
+                placeholder="Live Chat SMS"
+                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                কাস্টম Apps Script URL (ঐচ্ছিক)
+              </label>
+              <input
+                type="url"
+                maxLength={300}
+                value={draftSettings.sheetAppsScriptUrl || ''}
+                onChange={(e) =>
+                  setDraftSettings((p) => ({ ...p, sheetAppsScriptUrl: e.target.value }))
+                }
+                placeholder="ফাঁকা রাখলে ডিফল্ট শিট ব্যবহার হবে"
+                className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={testingSheetCfg}
+                onClick={handleTestLiveChatSheet}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                {testingSheetCfg ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                টেস্ট পাঠান
+              </button>
+              <button
+                type="button"
+                disabled={savingSheetCfg}
+                onClick={handleSaveLiveChatSheetSettings}
+                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-60"
+              >
+                {savingSheetCfg ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                সেভ করুন
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1792,6 +1996,19 @@ export function AdminLiveChatView({
                                     formSlug: f.slug,
                                     formTitle: f.title,
                                   });
+                                  logLiveChatSmsToSheet({
+                                    sessionId: activeSession.id,
+                                    sender: 'agent',
+                                    senderName: settings.agentLabel || 'Live Agent',
+                                    visitorContact: activeSession.visitorContact || '',
+                                    topic: activeSession.topic || 'ফর্ম পাঠানো',
+                                    messageType: 'form_link',
+                                    text: `অনুগ্রহ করে "${f.title}" ফর্মটি পূরণ করে সাবমিট করুন।`,
+                                    formTitle: f.title,
+                                    sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+                                    sheetTitle: settings.sheetTitle || 'Live Chat SMS',
+                                    appsScriptUrl: settings.sheetAppsScriptUrl || '',
+                                  }).catch(() => {});
                                   onNotify(`"${f.name}" ফর্ম লিংক পাঠানো হয়েছে।`, 'success');
                                 } catch {
                                   onNotify('ফর্ম লিংক পাঠানো যায়নি।', 'error');

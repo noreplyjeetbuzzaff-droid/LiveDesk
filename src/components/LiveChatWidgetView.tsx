@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
-import { triggerLiveChatTelegramAlert } from '../lib/api';
+import {
+  ackTelegramFormCommand,
+  logLiveChatSmsToSheet,
+  pollTelegramFormCommandsForSession,
+  triggerLiveChatTelegramAlert,
+} from '../lib/api';
 import {
   clearVisitorSessionId,
   closeLiveChatSession,
@@ -231,6 +236,7 @@ export function LiveChatWidgetView({
   const typingTimerRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef(false);
   const autoSentAtRef = useRef<Record<string, number>>({});
+  const handledTgCmdsRef = useRef<Set<string>>(new Set());
 
   // Load branding config
   useEffect(() => {
@@ -290,6 +296,41 @@ export function LiveChatWidgetView({
       endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [messages, botTyping, sessionData?.agentTyping, screen]);
+
+  // Receive forms sent directly from Telegram for this visitor session
+  useEffect(() => {
+    if (!sessionId || screen !== 'chat' || sessionData?.status === 'resolved') return;
+    let alive = true;
+    const poll = async () => {
+      const cmds = await pollTelegramFormCommandsForSession(sessionId);
+      if (!alive || cmds.length === 0) return;
+      for (const cmd of cmds) {
+        if (handledTgCmdsRef.current.has(cmd.commandId)) continue;
+        handledTgCmdsRef.current.add(cmd.commandId);
+        try {
+          await sendLiveChatMessage({
+            sessionId,
+            sender: 'system',
+            senderName: settings.agentLabel || `${settings.brandTitle || 'Live'} Agent`,
+            text: cmd.prompt,
+            messageType: 'form_link',
+            formSlug: cmd.formSlug,
+            formTitle: cmd.formTitle,
+            updateSessionUnread: false,
+          });
+          await ackTelegramFormCommand(cmd.commandId, sessionId);
+        } catch {
+          handledTgCmdsRef.current.delete(cmd.commandId);
+        }
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [sessionId, screen, sessionData?.status, settings.agentLabel, settings.brandTitle]);
 
   const accent = settings.primaryColor || '#6366F1';
   const brand = settings.brandTitle || 'Cv666';
@@ -406,6 +447,19 @@ export function LiveChatWidgetView({
 
       const latestSettings = await fetchLiveChatSettings().catch(() => settings);
       setSettings(latestSettings);
+      logLiveChatSmsToSheet({
+        sessionId: newSid,
+        sender: 'visitor',
+        senderName: visitorName,
+        visitorContact: prechatContact.trim(),
+        topic: 'অনলাইন কাস্টমার সার্ভিস',
+        messageType: 'text',
+        text: msg,
+        formTitle,
+        sheetSyncEnabled: latestSettings.sheetSyncEnabled !== false,
+        sheetTitle: latestSettings.sheetTitle || 'Live Chat SMS',
+        appsScriptUrl: latestSettings.sheetAppsScriptUrl || '',
+      }).catch(() => {});
       await pushMenuSystemMessage(newSid, 'root', 450);
 
       if (latestSettings.autoFormEnabled) {
@@ -456,6 +510,19 @@ export function LiveChatWidgetView({
         topic: btn.label,
         text: btn.label,
         messageType: 'btn',
+      }).catch(() => {});
+      logLiveChatSmsToSheet({
+        sessionId,
+        sender: 'visitor',
+        senderName: sessionData?.visitorName || 'কাস্টমার',
+        visitorContact: sessionData?.visitorContact,
+        topic: btn.label,
+        messageType: 'btn',
+        text: btn.label,
+        formTitle,
+        sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+        sheetTitle: settings.sheetTitle || 'Live Chat SMS',
+        appsScriptUrl: settings.sheetAppsScriptUrl || '',
       }).catch(() => {});
       await pushMenuSystemMessage(sessionId, btn.next, 480);
       const matchedRule = matchAutoFormRule(settings, btn.label);
@@ -518,6 +585,19 @@ export function LiveChatWidgetView({
         topic: sessionData?.topic,
         text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
         messageType: img ? 'image' : 'text',
+      }).catch(() => {});
+      logLiveChatSmsToSheet({
+        sessionId,
+        sender: 'visitor',
+        senderName: sessionData?.visitorName || 'কাস্টমার',
+        visitorContact: sessionData?.visitorContact,
+        topic: sessionData?.topic,
+        messageType: img ? 'image' : 'text',
+        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        formTitle,
+        sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+        sheetTitle: settings.sheetTitle || 'Live Chat SMS',
+        appsScriptUrl: settings.sheetAppsScriptUrl || '',
       }).catch(() => {});
       if (text) {
         const matchedRule = matchAutoFormRule(settings, text);
@@ -931,6 +1011,19 @@ export function LiveChatWidgetView({
                                   topic: fTitle,
                                   text: confirmText,
                                   messageType: 'text',
+                                }).catch(() => {});
+                                logLiveChatSmsToSheet({
+                                  sessionId,
+                                  sender: 'visitor',
+                                  senderName: sessionData?.visitorName || 'কাস্টমার',
+                                  visitorContact: sessionData?.visitorContact,
+                                  topic: fTitle,
+                                  messageType: 'text',
+                                  text: confirmText,
+                                  formTitle: fTitle,
+                                  sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+                                  sheetTitle: settings.sheetTitle || 'Live Chat SMS',
+                                  appsScriptUrl: settings.sheetAppsScriptUrl || '',
                                 }).catch(() => {});
                               }}
                             />

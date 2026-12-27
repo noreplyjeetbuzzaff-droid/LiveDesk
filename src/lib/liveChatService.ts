@@ -46,6 +46,9 @@ export const DEFAULT_LIVE_CHAT_SETTINGS: LiveChatSettings = {
   welcomeAutoFormTitle: '',
   welcomeAutoFormPrompt: '',
   autoFormRules: [],
+  sheetSyncEnabled: true,
+  sheetTitle: 'Live Chat SMS',
+  sheetAppsScriptUrl: '',
 };
 
 export const ADMIN_QUICK_REPLIES: Array<{
@@ -200,6 +203,15 @@ export function matchAutoFormRule(
   return null;
 }
 
+function sanitizeSheetTitleLocal(raw: string): string {
+  const cleaned = String(raw || 'Live Chat SMS')
+    .replace(/[\\/?*\[\]:']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return cleaned || 'Live Chat SMS';
+}
+
 export async function saveLiveChatSettings(settings: Omit<LiveChatSettings, 'id' | 'updatedAt'>): Promise<void> {
   const path = `liveChatSettings/${LIVE_CHAT_CONFIG_ID}`;
   const cleanRules: AutoFormRule[] = Array.isArray(settings.autoFormRules)
@@ -235,6 +247,9 @@ export async function saveLiveChatSettings(settings: Omit<LiveChatSettings, 'id'
       welcomeAutoFormTitle: safeWelcomeSlug ? String(settings.welcomeAutoFormTitle || '').trim().slice(0, 180) : '',
       welcomeAutoFormPrompt: String(settings.welcomeAutoFormPrompt || '').trim().slice(0, 300),
       autoFormRules: cleanRules,
+      sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+      sheetTitle: sanitizeSheetTitleLocal(settings.sheetTitle || 'Live Chat SMS'),
+      sheetAppsScriptUrl: String(settings.sheetAppsScriptUrl || '').trim().slice(0, 300),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

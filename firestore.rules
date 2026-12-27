@@ -254,7 +254,8 @@ service cloud.firestore {
           'id', 'brandTitle', 'agentLabel', 'welcomeHeading', 'welcomeSubtitle',
           'welcomeBody', 'replyHint', 'extraAgentsCount', 'primaryColor', 'isOnline',
           'autoFormEnabled', 'welcomeAutoFormSlug', 'welcomeAutoFormTitle',
-          'welcomeAutoFormPrompt', 'autoFormRules', 'updatedAt'
+          'welcomeAutoFormPrompt', 'autoFormRules',
+          'sheetSyncEnabled', 'sheetTitle', 'sheetAppsScriptUrl', 'updatedAt'
         ]) &&
         data.id == configId &&
         isValidId(data.id) &&
@@ -273,6 +274,9 @@ service cloud.firestore {
         isValidOptString(data, 'welcomeAutoFormPrompt', 300) &&
         (!('autoFormRules' in data) || (data.autoFormRules is list && data.autoFormRules.size() <= 20 &&
           (data.autoFormRules.size() == 0 || data.autoFormRules[0] is map))) &&
+        isValidOptBool(data, 'sheetSyncEnabled') &&
+        isValidOptString(data, 'sheetTitle', 80) &&
+        isValidOptString(data, 'sheetAppsScriptUrl', 300) &&
         data.updatedAt is timestamp;
     }
 

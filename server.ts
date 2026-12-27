@@ -1312,8 +1312,267 @@ function createApp() {
     }
   });
 
-  // Live Chat Telegram Alerts (reads env vars first, falls back to runtime admin config)
+  // ------------------------------------------------------------------
+  // Live Chat Google Sheets Auto-Save (Apps Script relay, SSRF-safe)
+  // ------------------------------------------------------------------
+  const liveChatSheetBuckets = new Map<string, { count: number; resetAt: number }>();
+  let liveChatSheetConfig: {
+    enabled: boolean;
+    sheetTitle: string;
+    appsScriptUrl: string;
+  } = {
+    enabled: true,
+    sheetTitle: 'Live Chat SMS',
+    appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
+  };
+
+  const LIVE_CHAT_SHEET_FIELDS = [
+    { id: 'session_id', label: 'Session ID' },
+    { id: 'sender', label: 'প্রেরক (Sender)' },
+    { id: 'sender_name', label: 'নাম (Name)' },
+    { id: 'contact', label: 'যোগাযোগ / আইডি' },
+    { id: 'topic', label: 'বিষয় (Topic)' },
+    { id: 'message_type', label: 'ধরন (Type)' },
+    { id: 'message', label: 'বার্তা (SMS)' },
+    { id: 'form_title', label: 'ফর্ম / উৎস' },
+  ];
+
+  const sendLiveChatRowToAppsScript = async (opts: {
+    scriptUrl: string;
+    sheetTitle: string;
+    rowId: string;
+    sessionId: string;
+    senderLabel: string;
+    senderName: string;
+    contact: string;
+    topic: string;
+    messageType: string;
+    text: string;
+    formTitle: string;
+    status?: string;
+  }) => {
+    if (!APPS_SCRIPT_URL_RE.test(opts.scriptUrl)) {
+      throw new Error('অবৈধ Google Apps Script URL।');
+    }
+    const safeTitle = sanitizeSheetTitle(opts.sheetTitle || 'Live Chat SMS');
+    const data: Record<string, string> = {
+      session_id: sanitizeCellValue(opts.sessionId.slice(0, 64)),
+      sender: sanitizeCellValue(opts.senderLabel.slice(0, 40)),
+      sender_name: sanitizeCellValue(opts.senderName.slice(0, 100)),
+      contact: sanitizeCellValue(opts.contact.slice(0, 120)),
+      topic: sanitizeCellValue(opts.topic.slice(0, 120)),
+      message_type: sanitizeCellValue(opts.messageType.slice(0, 32)),
+      message: sanitizeCellValue(opts.text.slice(0, 1800)),
+      form_title: sanitizeCellValue(opts.formTitle.slice(0, 140)),
+    };
+    const fieldLabels: Record<string, string> = {};
+    for (const f of LIVE_CHAT_SHEET_FIELDS) fieldLabels[f.id] = f.label;
+
+    const payload = {
+      action: 'submit',
+      sheetTitle: safeTitle,
+      formTitle: safeTitle,
+      fields: LIVE_CHAT_SHEET_FIELDS,
+      submission: {
+        id: sanitizeCellValue(opts.rowId),
+        uidValue: sanitizeCellValue(opts.sessionId.slice(0, 64)),
+        displayDateTime: formatDhakaNow(),
+        status: opts.status || 'pending',
+        data,
+        fieldLabels,
+      },
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const upstream = await fetch(opts.scriptUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      const rawText = await upstream.text();
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new Error('Apps Script থেকে সঠিক JSON উত্তর পাওয়া যায়নি।');
+      }
+      if (!upstream.ok || parsed?.ok === false) {
+        throw new Error(parsed?.error || 'Google Sheet-এ লাইভ চ্যাট SMS জমা হয়নি।');
+      }
+      return parsed;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  app.post('/api/livechat/sheets/config', (req: Request, res: Response) => {
+    const enabled = req.body?.enabled !== false;
+    const sheetTitle = sanitizeSheetTitle(String(req.body?.sheetTitle || 'Live Chat SMS'));
+    const rawUrl = String(req.body?.appsScriptUrl || '').trim();
+    const finalUrl = rawUrl && APPS_SCRIPT_URL_RE.test(rawUrl) ? rawUrl : DEFAULT_APPS_SCRIPT_URL;
+    liveChatSheetConfig = { enabled, sheetTitle, appsScriptUrl: finalUrl };
+    res.json({ ok: true, enabled, sheetTitle });
+  });
+
+  app.post('/api/livechat/sheets/log', async (req: Request, res: Response) => {
+    const overrideEnabled = req.body?.sheetSyncEnabled;
+    if (overrideEnabled === false || (overrideEnabled === undefined && !liveChatSheetConfig.enabled)) {
+      res.json({ ok: true, skipped: true, reason: 'disabled' });
+      return;
+    }
+
+    const sessionId = String(req.body?.sessionId || '').trim().slice(0, 128);
+    if (!sessionId || !SAFE_TOKEN_RE.test(sessionId)) {
+      res.json({ ok: true, skipped: true, reason: 'invalid_session' });
+      return;
+    }
+
+    // Per-session rate limit (max 30 SMS logs/min)
+    const now = Date.now();
+    if (liveChatSheetBuckets.size > 5000) liveChatSheetBuckets.clear();
+    const bucket = liveChatSheetBuckets.get(sessionId);
+    if (bucket && bucket.resetAt > now) {
+      if (bucket.count >= 30) {
+        res.status(429).json({ ok: false, error: 'Too many sheet log requests' });
+        return;
+      }
+      bucket.count += 1;
+    } else {
+      liveChatSheetBuckets.set(sessionId, { count: 1, resetAt: now + 60_000 });
+    }
+
+    const senderRaw = String(req.body?.sender || 'visitor').trim().toLowerCase();
+    const senderLabel =
+      senderRaw === 'agent'
+        ? 'এজেন্ট (Admin)'
+        : senderRaw === 'system'
+        ? 'সিস্টেম / অটো ফর্ম'
+        : 'কাস্টমার';
+    const senderName = String(req.body?.senderName || 'কাস্টমার').trim().slice(0, 100);
+    const contact = String(req.body?.visitorContact || '').trim().slice(0, 120);
+    const topic = String(req.body?.topic || 'সাধারণ সাপোর্ট').trim().slice(0, 120);
+    const messageType = String(req.body?.messageType || 'text').trim().slice(0, 32);
+    const text = String(req.body?.text || '').trim().slice(0, 1800);
+    const formTitle = String(req.body?.formTitle || 'লাইভ চ্যাট').trim().slice(0, 140);
+    const rawScriptUrl = String(req.body?.appsScriptUrl || '').trim();
+    const scriptUrl = rawScriptUrl && APPS_SCRIPT_URL_RE.test(rawScriptUrl)
+      ? rawScriptUrl
+      : liveChatSheetConfig.appsScriptUrl;
+    const sheetTitle = sanitizeSheetTitle(
+      String(req.body?.sheetTitle || liveChatSheetConfig.sheetTitle || 'Live Chat SMS'),
+    );
+    const rowId = `lc_${Date.now().toString(36)}_${randomAlphaNum(5).toLowerCase()}`;
+
+    try {
+      await sendLiveChatRowToAppsScript({
+        scriptUrl,
+        sheetTitle,
+        rowId,
+        sessionId,
+        senderLabel,
+        senderName,
+        contact,
+        topic,
+        messageType,
+        text: text || (messageType === 'image' ? 'স্ক্রিনশট পাঠানো হয়েছে' : ''),
+        formTitle,
+        status: senderRaw === 'agent' ? 'approved' : 'pending',
+      });
+      res.json({ ok: true, logged: true, sheetTitle });
+    } catch (err: any) {
+      console.warn('Live chat sheet log failed:', err?.message || 'unknown');
+      res.status(502).json({ ok: false, error: err?.message || 'Google Sheet-এ SMS সেভ করা যায়নি।' });
+    }
+  });
+
+  app.post('/api/livechat/sheets/test', async (req: Request, res: Response) => {
+    const rawScriptUrl = String(req.body?.appsScriptUrl || '').trim();
+    const scriptUrl = rawScriptUrl && APPS_SCRIPT_URL_RE.test(rawScriptUrl)
+      ? rawScriptUrl
+      : liveChatSheetConfig.appsScriptUrl;
+    const sheetTitle = sanitizeSheetTitle(
+      String(req.body?.sheetTitle || liveChatSheetConfig.sheetTitle || 'Live Chat SMS'),
+    );
+    try {
+      await sendLiveChatRowToAppsScript({
+        scriptUrl,
+        sheetTitle,
+        rowId: `lctest_${Date.now().toString(36)}`,
+        sessionId: 'TEST_SESSION',
+        senderLabel: 'সিস্টেম টেস্ট',
+        senderName: 'Admin Test',
+        contact: '—',
+        topic: 'Google Sheet সংযোগ যাচাই',
+        messageType: 'text',
+        text: 'লাইভ চ্যাট SMS Google Sheet সংযোগ সফল হয়েছে!',
+        formTitle: 'Live Chat Test',
+        status: 'approved',
+      });
+      res.json({ ok: true, sheetTitle });
+    } catch (err: any) {
+      res.status(502).json({ ok: false, error: err?.message || 'টেস্ট সারি পাঠানো যায়নি।' });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Live Chat Telegram Alerts + Interactive Form Sending from Telegram
+  // ------------------------------------------------------------------
+  const FORM_SLUG_RE = /^[a-zA-Z0-9_\-]{2,64}$/;
   const liveChatAlertBuckets = new Map<string, { count: number; resetAt: number }>();
+
+  interface SyncedPublicForm {
+    slug: string;
+    title: string;
+  }
+  interface CallbackTarget {
+    sessionId: string;
+    visitorName: string;
+    formSlug: string;
+    formTitle: string;
+    createdAt: number;
+  }
+  interface PendingTelegramFormCommand {
+    commandId: string;
+    sessionId: string;
+    visitorName: string;
+    formSlug: string;
+    formTitle: string;
+    prompt: string;
+    createdAt: number;
+  }
+
+  let telegramPublicForms: SyncedPublicForm[] = [];
+  const recentLiveChatSessions = new Map<
+    string,
+    { sessionId: string; visitorName: string; visitorContact: string; topic: string; lastAt: number }
+  >();
+  const tgCallbackMap = new Map<string, CallbackTarget>();
+  const tgMessageToSession = new Map<number, { sessionId: string; visitorName: string }>();
+  const pendingTelegramFormCommands = new Map<string, PendingTelegramFormCommand>();
+
+  const pruneTelegramMaps = () => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [k, v] of pendingTelegramFormCommands) {
+      if (v.createdAt < cutoff) pendingTelegramFormCommands.delete(k);
+    }
+    if (tgCallbackMap.size > 2000) {
+      const oldest = Array.from(tgCallbackMap.keys()).slice(0, 500);
+      for (const k of oldest) tgCallbackMap.delete(k);
+    }
+    if (tgMessageToSession.size > 1000) {
+      const oldest = Array.from(tgMessageToSession.keys()).slice(0, 250);
+      for (const k of oldest) tgMessageToSession.delete(k);
+    }
+    if (recentLiveChatSessions.size > 500) {
+      const oldest = Array.from(recentLiveChatSessions.keys()).slice(0, 150);
+      for (const k of oldest) recentLiveChatSessions.delete(k);
+    }
+  };
+
   const resolveLiveChatTelegramConfig = () => {
     const envToken = String(process.env.LIVECHAT_TELEGRAM_BOT_TOKEN || '').trim();
     const envChatId = String(process.env.LIVECHAT_TELEGRAM_CHAT_ID || '').trim();
@@ -1332,21 +1591,446 @@ function createApp() {
     return { enabled: false, botToken: '', chatId: '', source: 'none' as const };
   };
 
+  const sendTelegramRichMessage = async (
+    botToken: string,
+    chatId: string,
+    text: string,
+    extra?: { reply_markup?: unknown; reply_to_message_id?: number },
+  ): Promise<number | null> => {
+    const apiUrl = `https://api.telegram.org/bot${botToken}/sendMessage`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const body: Record<string, unknown> = {
+        chat_id: chatId,
+        text: text.slice(0, 3900),
+        disable_web_page_preview: true,
+        ...(extra?.reply_markup ? { reply_markup: extra.reply_markup } : {}),
+        ...(extra?.reply_to_message_id ? { reply_to_message_id: extra.reply_to_message_id } : {}),
+      };
+      const upstream = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
+      const data = await upstream.json().catch(() => null);
+      if (!upstream.ok || !data?.ok) {
+        throw new Error(data?.description || 'Telegram API বার্তা পাঠাতে পারেনি।');
+      }
+      return typeof data?.result?.message_id === 'number' ? data.result.message_id : null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const answerTelegramCallback = async (botToken: string, callbackQueryId: string, text: string) => {
+    const apiUrl = `https://api.telegram.org/bot${botToken}/answerCallbackQuery`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          callback_query_id: callbackQueryId,
+          text: text.slice(0, 180),
+          show_alert: false,
+        }),
+      });
+    } catch {
+      // ignore non-fatal callback answer error
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const enqueueTelegramFormCommand = (opts: {
+    sessionId: string;
+    visitorName: string;
+    formSlug: string;
+    formTitle: string;
+    prompt?: string;
+  }): PendingTelegramFormCommand => {
+    pruneTelegramMaps();
+    const commandId = `tgf_${Date.now().toString(36)}_${randomAlphaNum(6).toLowerCase()}`;
+    const cmd: PendingTelegramFormCommand = {
+      commandId,
+      sessionId: opts.sessionId,
+      visitorName: opts.visitorName || 'কাস্টমার',
+      formSlug: opts.formSlug,
+      formTitle: opts.formTitle || 'অনলাইন ফর্ম',
+      prompt:
+        (opts.prompt || '').trim() ||
+        `সাপোর্ট টিম আপনার জন্য "${opts.formTitle || 'অনলাইন ফর্ম'}" ফর্মটি পাঠিয়েছে। অনুগ্রহ করে পূরণ করে সাবমিট করুন।`,
+      createdAt: Date.now(),
+    };
+    pendingTelegramFormCommands.set(commandId, cmd);
+    return cmd;
+  };
+
+  const buildInlineFormKeyboard = (sessionId: string, visitorName: string) => {
+    if (telegramPublicForms.length === 0) return undefined;
+    const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+    const maxButtons = Math.min(telegramPublicForms.length, 6);
+    for (let i = 0; i < maxButtons; i++) {
+      const f = telegramPublicForms[i];
+      const shortCode = crypto.randomBytes(4).toString('hex');
+      tgCallbackMap.set(shortCode, {
+        sessionId,
+        visitorName,
+        formSlug: f.slug,
+        formTitle: f.title,
+        createdAt: Date.now(),
+      });
+      rows.push([
+        {
+          text: `📋 ফর্ম পাঠান: ${f.title.slice(0, 28)}`,
+          callback_data: `sf:${shortCode}`,
+        },
+      ]);
+    }
+    return { inline_keyboard: rows };
+  };
+
+  // Telegram Bot getUpdates Poller (receives button taps & /send commands securely)
+  let tgUpdateOffset = 0;
+  let isPollingTelegram = false;
+  let tgPollPausedUntil = 0;
+
+  const isAuthorizedTelegramChat = (resolvedChatId: string, candidateId: string): boolean => {
+    if (!candidateId) return false;
+    return String(candidateId).trim() === String(resolvedChatId).trim();
+  };
+
+  const pollTelegramUpdatesOnce = async () => {
+    if (isPollingTelegram || Date.now() < tgPollPausedUntil) return;
+    const resolved = resolveLiveChatTelegramConfig();
+    if (!resolved.enabled) return;
+
+    isPollingTelegram = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const url = `https://api.telegram.org/bot${resolved.botToken}/getUpdates?offset=${tgUpdateOffset}&timeout=0&limit=20&allowed_updates=${encodeURIComponent(
+        JSON.stringify(['message', 'callback_query']),
+      )}`;
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.status === 409) {
+        // Webhook or another poller active — pause quietly for 30s
+        tgPollPausedUntil = Date.now() + 30_000;
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data?.ok || !Array.isArray(data.result)) return;
+
+      for (const upd of data.result) {
+        if (typeof upd?.update_id === 'number' && upd.update_id >= tgUpdateOffset) {
+          tgUpdateOffset = upd.update_id + 1;
+        }
+
+        // 1) Inline button tap: "sf:<shortCode>"
+        if (upd?.callback_query) {
+          const cb = upd.callback_query;
+          const cbId = String(cb.id || '');
+          const cbChatId = String(cb.message?.chat?.id ?? '');
+          const cbFromId = String(cb.from?.id ?? '');
+          if (
+            !isAuthorizedTelegramChat(resolved.chatId, cbChatId) &&
+            !isAuthorizedTelegramChat(resolved.chatId, cbFromId)
+          ) {
+            await answerTelegramCallback(resolved.botToken, cbId, 'অননুমোদিত অ্যাক্সেস।');
+            continue;
+          }
+          const cbData = String(cb.data || '');
+          if (cbData.startsWith('sf:')) {
+            const code = cbData.slice(3);
+            const target = tgCallbackMap.get(code);
+            if (!target) {
+              await answerTelegramCallback(
+                resolved.botToken,
+                cbId,
+                'বাটনের মেয়াদ শেষ হয়েছে। /forms লিখে নতুন করে পাঠান।',
+              );
+              continue;
+            }
+            enqueueTelegramFormCommand({
+              sessionId: target.sessionId,
+              visitorName: target.visitorName,
+              formSlug: target.formSlug,
+              formTitle: target.formTitle,
+            });
+            await answerTelegramCallback(
+              resolved.botToken,
+              cbId,
+              `✅ "${target.formTitle}" ফর্মটি লাইভ চ্যাটে পাঠানো হচ্ছে...`,
+            );
+            await sendTelegramRichMessage(
+              resolved.botToken,
+              resolved.chatId,
+              `📤 "${target.formTitle}" ফর্মটি ${target.visitorName}-এর লাইভ চ্যাটে পাঠানো হচ্ছে...`,
+              typeof cb.message?.message_id === 'number'
+                ? { reply_to_message_id: cb.message.message_id }
+                : undefined,
+            ).catch(() => {});
+          }
+          continue;
+        }
+
+        // 2) Text command from authorized chat: /forms, /chats, /send, /help
+        const msg = upd?.message;
+        if (msg && typeof msg.text === 'string') {
+          const msgChatId = String(msg.chat?.id ?? '');
+          const msgFromId = String(msg.from?.id ?? '');
+          if (
+            !isAuthorizedTelegramChat(resolved.chatId, msgChatId) &&
+            !isAuthorizedTelegramChat(resolved.chatId, msgFromId)
+          ) {
+            continue;
+          }
+          const rawText = msg.text.trim();
+          const replyMsgId =
+            typeof msg.reply_to_message?.message_id === 'number'
+              ? msg.reply_to_message.message_id
+              : undefined;
+
+          if (rawText === '/start' || rawText === '/help') {
+            const helpMsg = [
+              '🤖 লাইভ চ্যাট ফর্ম কমান্ড তালিকা:',
+              '• /forms — সব সক্রিয় পাবলিক ফর্ম দেখুন',
+              '• /send 1 — সর্বশেষ চ্যাটে ১ নং ফর্ম পাঠান',
+              '• /send <slug> — নির্দিষ্ট ফর্ম পাঠান',
+              '• /chats — সাম্প্রতিক লাইভ চ্যাট দেখুন',
+              '',
+              '💡 যেকোনো কাস্টমার নোটিফিকেশনে Reply করে /send 1 লিখলে সেই কাস্টমারের চ্যাটেই ফর্ম যাবে!',
+            ].join('\n');
+            await sendTelegramRichMessage(resolved.botToken, resolved.chatId, helpMsg, {
+              reply_to_message_id: msg.message_id,
+            }).catch(() => {});
+          } else if (rawText === '/forms') {
+            if (telegramPublicForms.length === 0) {
+              await sendTelegramRichMessage(
+                resolved.botToken,
+                resolved.chatId,
+                '⚠️ এখনো কোনো সক্রিয় পাবলিক ফর্ম সিঙ্ক হয়নি। অ্যাডমিন প্যানেলটি একবার ওপেন করুন।',
+                { reply_to_message_id: msg.message_id },
+              ).catch(() => {});
+            } else {
+              const list = telegramPublicForms
+                .map((f, i) => `${i + 1}. ${f.title}\n   কমান্ড: /send ${i + 1}`)
+                .join('\n');
+              await sendTelegramRichMessage(
+                resolved.botToken,
+                resolved.chatId,
+                `📋 সক্রিয় পাবলিক ফর্ম সমূহ:\n\n${list}`,
+                { reply_to_message_id: msg.message_id },
+              ).catch(() => {});
+            }
+          } else if (rawText === '/chats') {
+            const recent = Array.from(recentLiveChatSessions.values())
+              .sort((a, b) => b.lastAt - a.lastAt)
+              .slice(0, 5);
+            if (recent.length === 0) {
+              await sendTelegramRichMessage(
+                resolved.botToken,
+                resolved.chatId,
+                'এখনো কোনো সাম্প্রতিক লাইভ চ্যাট পাওয়া যায়নি।',
+                { reply_to_message_id: msg.message_id },
+              ).catch(() => {});
+            } else {
+              const list = recent
+                .map(
+                  (s, i) =>
+                    `${i + 1}. ${s.visitorName}${s.visitorContact ? ` (${s.visitorContact})` : ''}\n   বিষয়: ${s.topic || 'সাধারণ'}`,
+                )
+                .join('\n');
+              await sendTelegramRichMessage(
+                resolved.botToken,
+                resolved.chatId,
+                `💬 সাম্প্রতিক চ্যাটসমূহ:\n\n${list}`,
+                { reply_to_message_id: msg.message_id },
+              ).catch(() => {});
+            }
+          } else if (rawText.startsWith('/send ')) {
+            const arg = rawText.slice(6).trim();
+            const numIdx = /^\d+$/.test(arg) ? Number(arg) - 1 : -1;
+            const form =
+              numIdx >= 0 && numIdx < telegramPublicForms.length
+                ? telegramPublicForms[numIdx]
+                : telegramPublicForms.find((f) => f.slug.toLowerCase() === arg.toLowerCase());
+
+            if (!form) {
+              await sendTelegramRichMessage(
+                resolved.botToken,
+                resolved.chatId,
+                '⚠️ ফর্মটি পাওয়া যায়নি। সঠিক তালিকা দেখতে /forms লিখুন।',
+                { reply_to_message_id: msg.message_id },
+              ).catch(() => {});
+              continue;
+            }
+
+            let targetSession: { sessionId: string; visitorName: string } | undefined;
+            if (replyMsgId && tgMessageToSession.has(replyMsgId)) {
+              targetSession = tgMessageToSession.get(replyMsgId);
+            } else {
+              const latest = Array.from(recentLiveChatSessions.values()).sort(
+                (a, b) => b.lastAt - a.lastAt,
+              )[0];
+              if (latest) {
+                targetSession = { sessionId: latest.sessionId, visitorName: latest.visitorName };
+              }
+            }
+
+            if (!targetSession) {
+              await sendTelegramRichMessage(
+                resolved.botToken,
+                resolved.chatId,
+                '⚠️ কোনো সক্রিয় লাইভ চ্যাট সেশন পাওয়া যায়নি।',
+                { reply_to_message_id: msg.message_id },
+              ).catch(() => {});
+              continue;
+            }
+
+            enqueueTelegramFormCommand({
+              sessionId: targetSession.sessionId,
+              visitorName: targetSession.visitorName,
+              formSlug: form.slug,
+              formTitle: form.title,
+            });
+            await sendTelegramRichMessage(
+              resolved.botToken,
+              resolved.chatId,
+              `📤 "${form.title}" ফর্মটি ${targetSession.visitorName}-এর লাইভ চ্যাটে পাঠানো হচ্ছে...`,
+              { reply_to_message_id: msg.message_id },
+            ).catch(() => {});
+          }
+        }
+      }
+    } catch {
+      // ignore transient network timeout
+    } finally {
+      clearTimeout(timer);
+      isPollingTelegram = false;
+    }
+  };
+
+  const tgPollInterval = setInterval(() => {
+    void pollTelegramUpdatesOnce();
+  }, 3000);
+  if (typeof tgPollInterval.unref === 'function') tgPollInterval.unref();
+
   app.get('/api/livechat/telegram/status', (_req: Request, res: Response) => {
     const resolved = resolveLiveChatTelegramConfig();
-    res.json({ ok: true, configured: resolved.enabled, source: resolved.source });
+    res.json({
+      ok: true,
+      configured: resolved.enabled,
+      source: resolved.source,
+      syncedFormsCount: telegramPublicForms.length,
+    });
+  });
+
+  app.post('/api/livechat/telegram/sync-forms', (req: Request, res: Response) => {
+    const rawList = Array.isArray(req.body?.forms) ? req.body.forms : [];
+    const cleaned: SyncedPublicForm[] = [];
+    const seen = new Set<string>();
+    for (const item of rawList) {
+      if (cleaned.length >= 20) break;
+      const slug = String(item?.slug || '').trim();
+      const title = String(item?.title || slug).trim().slice(0, 80);
+      if (!FORM_SLUG_RE.test(slug) || seen.has(slug)) continue;
+      seen.add(slug);
+      cleaned.push({ slug, title });
+    }
+    telegramPublicForms = cleaned;
+    res.json({ ok: true, count: telegramPublicForms.length });
+  });
+
+  app.get('/api/livechat/telegram/pending', (req: Request, res: Response) => {
+    pruneTelegramMaps();
+    const sessionId = String(req.query?.sessionId || '').trim();
+    if (!sessionId || !SAFE_TOKEN_RE.test(sessionId)) {
+      res.json({ ok: true, commands: [] });
+      return;
+    }
+    const matched = Array.from(pendingTelegramFormCommands.values())
+      .filter((c) => c.sessionId === sessionId)
+      .map((c) => ({
+        commandId: c.commandId,
+        sessionId: c.sessionId,
+        formSlug: c.formSlug,
+        formTitle: c.formTitle,
+        prompt: c.prompt,
+      }));
+    res.json({ ok: true, commands: matched });
+  });
+
+  app.get('/api/livechat/telegram/pending-admin', (req: Request, res: Response) => {
+    if (String(req.headers['x-requested-with'] || '') !== 'formflow-admin') {
+      res.status(403).json({ ok: false, commands: [] });
+      return;
+    }
+    pruneTelegramMaps();
+    const items = Array.from(pendingTelegramFormCommands.values()).map((c) => ({
+      commandId: c.commandId,
+      sessionId: c.sessionId,
+      visitorName: c.visitorName,
+      formSlug: c.formSlug,
+      formTitle: c.formTitle,
+      prompt: c.prompt,
+      createdAt: c.createdAt,
+    }));
+    res.json({ ok: true, commands: items });
+  });
+
+  app.post('/api/livechat/telegram/ack', async (req: Request, res: Response) => {
+    const commandId = String(req.body?.commandId || '').trim();
+    const sessionId = String(req.body?.sessionId || '').trim();
+    const cmd = pendingTelegramFormCommands.get(commandId);
+    if (!cmd || cmd.sessionId !== sessionId) {
+      res.json({ ok: true, alreadyAcked: true });
+      return;
+    }
+    pendingTelegramFormCommands.delete(commandId);
+
+    const resolved = resolveLiveChatTelegramConfig();
+    if (resolved.enabled) {
+      sendTelegramRichMessage(
+        resolved.botToken,
+        resolved.chatId,
+        `✅ "${cmd.formTitle}" ফর্মটি ${cmd.visitorName}-এর লাইভ চ্যাটে সফলভাবে পৌঁছেছে!`,
+      ).catch(() => {});
+    }
+    res.json({ ok: true, acked: true });
   });
 
   app.post('/api/livechat/telegram/notify', async (req: Request, res: Response) => {
     const resolved = resolveLiveChatTelegramConfig();
-    if (!resolved.enabled) {
-      res.json({ ok: true, skipped: true, reason: 'not_configured' });
-      return;
-    }
-
     const sessionId = String(req.body?.sessionId || '').trim().slice(0, 128);
     if (!sessionId || !SAFE_TOKEN_RE.test(sessionId)) {
       res.json({ ok: true, skipped: true, reason: 'invalid_session' });
+      return;
+    }
+
+    const visitorName = String(req.body?.visitorName || 'কাস্টমার').trim().slice(0, 100);
+    const visitorContact = String(req.body?.visitorContact || '').trim().slice(0, 120);
+    const topic = String(req.body?.topic || '').trim().slice(0, 120);
+    const messageType = String(req.body?.messageType || 'text').trim().slice(0, 24);
+    const isNewChat = Boolean(req.body?.isNewChat);
+    const text = String(req.body?.text || '').trim().slice(0, 1500);
+
+    // Track session so /send <n> works even if admin replies later
+    recentLiveChatSessions.set(sessionId, {
+      sessionId,
+      visitorName,
+      visitorContact,
+      topic,
+      lastAt: Date.now(),
+    });
+
+    if (!resolved.enabled) {
+      res.json({ ok: true, skipped: true, reason: 'not_configured' });
       return;
     }
 
@@ -1366,13 +2050,6 @@ function createApp() {
       liveChatAlertBuckets.set(sessionId, { count: 1, resetAt: now + 60_000 });
     }
 
-    const visitorName = String(req.body?.visitorName || 'কাস্টমার').trim().slice(0, 100);
-    const visitorContact = String(req.body?.visitorContact || '').trim().slice(0, 120);
-    const topic = String(req.body?.topic || '').trim().slice(0, 120);
-    const messageType = String(req.body?.messageType || 'text').trim().slice(0, 24);
-    const isNewChat = Boolean(req.body?.isNewChat);
-    const text = String(req.body?.text || '').trim().slice(0, 1500);
-
     const lines: string[] = [
       isNewChat ? '💬 নতুন লাইভ চ্যাট শুরু হয়েছে!' : '📩 লাইভ চ্যাটে নতুন মেসেজ!',
       `👤 নাম: ${visitorName}`,
@@ -1390,10 +2067,24 @@ function createApp() {
     }
     lines.push('────────────────────');
     lines.push(`🆔 সেশন: ${sessionId.slice(0, 24)}`);
-    lines.push('✅ অ্যাডমিন প্যানেলের লাইভ চ্যাট থেকে উত্তর দিন।');
+    if (telegramPublicForms.length > 0) {
+      lines.push('📌 নিচের বাটনে ট্যাপ করে সরাসরি লাইভ চ্যাটে ফর্ম পাঠান।');
+    } else {
+      lines.push('✅ অ্যাডমিন প্যানেলের লাইভ চ্যাট থেকে উত্তর দিন।');
+    }
+
+    const replyMarkup = buildInlineFormKeyboard(sessionId, visitorName);
 
     try {
-      await sendTelegramText(resolved.botToken, resolved.chatId, lines.join('\n'));
+      const tgMessageId = await sendTelegramRichMessage(
+        resolved.botToken,
+        resolved.chatId,
+        lines.join('\n'),
+        replyMarkup ? { reply_markup: replyMarkup } : undefined,
+      );
+      if (tgMessageId !== null) {
+        tgMessageToSession.set(tgMessageId, { sessionId, visitorName });
+      }
       res.json({ ok: true, sent: true });
     } catch (err: any) {
       console.warn(`Live chat Telegram alert failed for session=${sessionId.slice(0, 16)}:`, err?.message || 'unknown');

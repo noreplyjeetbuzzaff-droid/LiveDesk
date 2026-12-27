@@ -12,7 +12,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import {
   callAppsScript,
   requestServerUid,
@@ -40,7 +39,7 @@ interface InlineChatFormCardProps {
   fallbackTitle?: string;
   promptText?: string;
   accentColor?: string;
-  currentUser?: User | null;
+  currentUser?: { uid: string; email?: string | null } | null;
   onExpandFullScreen?: (slug: string, title: string) => void;
   onSubmitted?: (uidValue: string, formTitle: string) => void;
 }

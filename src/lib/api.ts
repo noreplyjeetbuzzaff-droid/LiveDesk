@@ -591,6 +591,7 @@ export async function triggerTelegramOrderAlert(params: {
 export async function checkLiveChatTelegramStatus(): Promise<{
   configured: boolean;
   source: 'env' | 'saved' | 'none';
+  syncedFormsCount?: number;
 }> {
   try {
     const res = await fetch('/api/livechat/telegram/status');
@@ -599,12 +600,13 @@ export async function checkLiveChatTelegramStatus(): Promise<{
       return {
         configured: Boolean(data.configured),
         source: data.source === 'env' || data.source === 'saved' ? data.source : 'none',
+        syncedFormsCount: Number(data.syncedFormsCount || 0),
       };
     }
   } catch {
     // ignore
   }
-  return { configured: false, source: 'none' };
+  return { configured: false, source: 'none', syncedFormsCount: 0 };
 }
 
 export async function triggerLiveChatTelegramAlert(params: {
@@ -633,5 +635,149 @@ export async function triggerLiveChatTelegramAlert(params: {
     return { ok: false };
   }
 }
+
+export async function syncLiveChatSheetConfigToServer(params: {
+  enabled: boolean;
+  sheetTitle: string;
+  appsScriptUrl?: string;
+}): Promise<boolean> {
+  try {
+    const res = await fetch('/api/livechat/sheets/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const data = await tryParseJson(res);
+    return Boolean(res.ok && data?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function logLiveChatSmsToSheet(params: {
+  sessionId: string;
+  sender: 'visitor' | 'agent' | 'system';
+  senderName: string;
+  visitorContact?: string;
+  topic?: string;
+  messageType?: string;
+  text: string;
+  formTitle?: string;
+  sheetSyncEnabled?: boolean;
+  sheetTitle?: string;
+  appsScriptUrl?: string;
+}): Promise<{ ok: boolean; logged?: boolean; skipped?: boolean }> {
+  try {
+    const res = await fetch('/api/livechat/sheets/log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify(params),
+    });
+    const data = await tryParseJson(res);
+    if (res.ok && data) {
+      return { ok: Boolean(data.ok), logged: Boolean(data.logged), skipped: Boolean(data.skipped) };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function testLiveChatSheetConnection(params: {
+  sheetTitle: string;
+  appsScriptUrl?: string;
+}): Promise<{ ok: boolean; error?: string; sheetTitle?: string }> {
+  try {
+    const res = await fetch('/api/livechat/sheets/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const data = await tryParseJson(res);
+    if (res.ok && data?.ok) {
+      return { ok: true, sheetTitle: data.sheetTitle };
+    }
+    return { ok: false, error: data?.error || 'Google Sheet টেস্ট সারি পাঠানো যায়নি।' };
+  } catch {
+    return { ok: false, error: 'সার্ভারে সংযোগ করা যায়নি।' };
+  }
+}
+
+export interface PendingTelegramFormCommand {
+  commandId: string;
+  sessionId: string;
+  visitorName?: string;
+  formSlug: string;
+  formTitle: string;
+  prompt: string;
+}
+
+export async function syncTelegramPublicFormsToServer(
+  forms: Array<{ slug: string; title: string }>,
+): Promise<number> {
+  try {
+    const res = await fetch('/api/livechat/telegram/sync-forms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ forms }),
+    });
+    const data = await tryParseJson(res);
+    return res.ok && data?.ok ? Number(data.count || 0) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function pollTelegramFormCommandsForSession(
+  sessionId: string,
+): Promise<PendingTelegramFormCommand[]> {
+  if (!sessionId) return [];
+  try {
+    const res = await fetch(
+      `/api/livechat/telegram/pending?sessionId=${encodeURIComponent(sessionId)}`,
+    );
+    const data = await tryParseJson(res);
+    if (res.ok && data?.ok && Array.isArray(data.commands)) {
+      return data.commands as PendingTelegramFormCommand[];
+    }
+  } catch {
+    // ignore transient poll errors
+  }
+  return [];
+}
+
+export async function pollTelegramFormCommandsForAdmin(): Promise<PendingTelegramFormCommand[]> {
+  try {
+    const res = await fetch('/api/livechat/telegram/pending-admin', {
+      headers: { 'X-Requested-With': 'formflow-admin' },
+    });
+    const data = await tryParseJson(res);
+    if (res.ok && data?.ok && Array.isArray(data.commands)) {
+      return data.commands as PendingTelegramFormCommand[];
+    }
+  } catch {
+    // ignore transient poll errors
+  }
+  return [];
+}
+
+export async function ackTelegramFormCommand(
+  commandId: string,
+  sessionId: string,
+): Promise<boolean> {
+  try {
+    const res = await fetch('/api/livechat/telegram/ack', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commandId, sessionId }),
+    });
+    const data = await tryParseJson(res);
+    return Boolean(res.ok && data?.ok);
+  } catch {
+    return false;
+  }
+}
+
 
 

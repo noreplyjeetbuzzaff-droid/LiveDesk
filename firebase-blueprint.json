@@ -183,6 +183,9 @@
         "welcomeAutoFormTitle": { "type": "string", "maxLength": 180 },
         "welcomeAutoFormPrompt": { "type": "string", "maxLength": 300 },
         "autoFormRules": { "type": "array", "description": "Bounded list (max 20) of keyword/topic to form auto-send rules." },
+        "sheetSyncEnabled": { "type": "boolean" },
+        "sheetTitle": { "type": "string", "maxLength": 80 },
+        "sheetAppsScriptUrl": { "type": "string", "maxLength": 300 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "brandTitle", "agentLabel", "welcomeHeading", "extraAgentsCount", "primaryColor", "isOnline", "updatedAt"]

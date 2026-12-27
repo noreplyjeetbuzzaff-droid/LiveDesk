@@ -15,7 +15,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ackTelegramFormCommand,
   callAppsScript,
+  logLiveChatSmsToSheet,
+  pollTelegramFormCommandsForSession,
   requestServerUid,
   triggerLiveChatTelegramAlert,
   triggerTelegramOrderAlert,
@@ -31,6 +34,7 @@ import type {
   FileAttachmentMeta,
   SubmissionFieldValue,
 } from '../types/form';
+import { InlineChatFormCard } from './InlineChatFormCard';
 
 interface CustomerCareChatViewProps {
   form: DynamicForm;
@@ -73,6 +77,8 @@ interface ChatMessage {
   buttonsLayout?: 'stack' | 'row';
   image?: FileAttachmentMeta;
   ticketUid?: string;
+  formSlug?: string;
+  formTitle?: string;
 }
 
 const QUICK_EMOJIS = ['😊', '👍', '🙏', '✅', '❤️', '🎉', '🔒', '📱'];
@@ -269,6 +275,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
   const chatSessionIdRef = useRef<string>(`formchat_${Date.now()}_${generateSafeSlug(8)}`);
+  const handledTgCmdsRef = useRef<Set<string>>(new Set());
 
   const nextId = () => `m_${idCounterRef.current++}`;
 
@@ -289,6 +296,55 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [messages, typing, step]);
+
+  // Poll Telegram form commands targeted to this chat session
+  useEffect(() => {
+    if (step !== 'chat') return;
+    let active = true;
+
+    const pollOnce = async () => {
+      const sid = chatSessionIdRef.current;
+      if (!sid) return;
+      const cmds = await pollTelegramFormCommandsForSession(sid);
+      if (!active || cmds.length === 0) return;
+
+      for (const cmd of cmds) {
+        if (handledTgCmdsRef.current.has(cmd.commandId)) continue;
+        handledTgCmdsRef.current.add(cmd.commandId);
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId(),
+            sender: 'agent',
+            text: cmd.prompt || `অনুগ্রহ করে নিচের "${cmd.formTitle}" ফর্মটি পূরণ করে সাবমিট করুন।`,
+            formSlug: cmd.formSlug,
+            formTitle: cmd.formTitle,
+          },
+        ]);
+
+        logLiveChatSmsToSheet({
+          sessionId: sid,
+          sender: 'agent',
+          senderName: `${brand} Live Agent (Telegram)`,
+          visitorContact: prechatContact.trim(),
+          topic: selectedTopic,
+          messageType: 'form_link',
+          text: cmd.prompt || `ফর্ম পাঠানো হয়েছে: ${cmd.formTitle}`,
+          formTitle: cmd.formTitle,
+        }).catch(() => {});
+
+        ackTelegramFormCommand(cmd.commandId, sid).catch(() => {});
+      }
+    };
+
+    pollOnce();
+    const timer = window.setInterval(pollOnce, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [step, brand, prechatContact, selectedTopic]);
 
   const queueAgentReply = (nodeId: ChatNodeId, delayMs = 450) => {
     setTyping(true);
@@ -329,6 +385,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     setTyping(false);
     setSubmittedUid(null);
     setSubmitError(null);
+    handledTgCmdsRef.current.clear();
     chatSessionIdRef.current = `formchat_${Date.now()}_${generateSafeSlug(8)}`;
   };
 
@@ -362,6 +419,15 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       messageType: 'text',
       isNewChat: true,
     }).catch(() => {});
+    logLiveChatSmsToSheet({
+      sessionId: chatSessionIdRef.current,
+      sender: 'visitor',
+      senderName: prechatContact.trim() || 'কাস্টমার',
+      visitorContact: prechatContact.trim(),
+      topic: form.title || 'অনলাইন কাস্টমার সার্ভিস',
+      messageType: 'text',
+      text: msg,
+    }).catch(() => {});
     queueAgentReply('root', 400);
   };
 
@@ -388,6 +454,15 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       topic: btn.label,
       text: btn.label,
       messageType: 'btn',
+    }).catch(() => {});
+    logLiveChatSmsToSheet({
+      sessionId: chatSessionIdRef.current,
+      sender: 'visitor',
+      senderName: prechatContact.trim() || 'কাস্টমার',
+      visitorContact: prechatContact.trim(),
+      topic: btn.label,
+      messageType: 'btn',
+      text: btn.label,
     }).catch(() => {});
     if (btn.nextNode) {
       queueAgentReply(btn.nextNode, 480);
@@ -436,6 +511,15 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       topic: selectedTopic,
       text: txt || 'স্ক্রিনশট পাঠানো হয়েছে',
       messageType: pendingImage ? 'image' : 'text',
+    }).catch(() => {});
+    logLiveChatSmsToSheet({
+      sessionId: chatSessionIdRef.current,
+      sender: 'visitor',
+      senderName: prechatContact.trim() || 'কাস্টমার',
+      visitorContact: prechatContact.trim(),
+      topic: selectedTopic,
+      messageType: pendingImage ? 'image' : 'text',
+      text: txt || 'স্ক্রিনশট পাঠানো হয়েছে',
     }).catch(() => {});
     setComposerText('');
     setPendingImage(null);
@@ -560,6 +644,15 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       ]);
 
       setSubmittedUid(uidTok.uid);
+      logLiveChatSmsToSheet({
+        sessionId: chatSessionIdRef.current,
+        sender: 'system',
+        senderName: `${brand} Live Agent`,
+        visitorContact: prechatContact.trim(),
+        topic: selectedTopic,
+        messageType: 'ticket',
+        text: `টিকিট জমা হয়েছে: ${uidTok.uid}`,
+      }).catch(() => {});
       setMessages((prev) => [
         ...prev,
         {
@@ -852,6 +945,47 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
                       <div className="text-[13px] text-slate-800 leading-relaxed whitespace-pre-line break-words">
                         {msg.text}
                       </div>
+
+                      {msg.formSlug && (
+                        <div className="pt-1">
+                          <InlineChatFormCard
+                            formSlug={msg.formSlug}
+                            fallbackTitle={msg.formTitle}
+                            accentColor={accent}
+                            currentUser={currentUser}
+                            onSubmitted={(uidVal, submittedTitle) => {
+                              const confirmText = `✅ "${submittedTitle}" ফর্মটি সফলভাবে সাবমিট হয়েছে! (আইডি: ${uidVal})`;
+                              setMessages((prev) => [
+                                ...prev,
+                                {
+                                  id: nextId(),
+                                  sender: 'agent',
+                                  text: confirmText,
+                                  ticketUid: uidVal,
+                                },
+                              ]);
+                              triggerLiveChatTelegramAlert({
+                                sessionId: chatSessionIdRef.current,
+                                visitorName: prechatContact.trim() || 'কাস্টমার',
+                                visitorContact: prechatContact.trim(),
+                                topic: submittedTitle,
+                                text: confirmText,
+                                messageType: 'text',
+                              }).catch(() => {});
+                              logLiveChatSmsToSheet({
+                                sessionId: chatSessionIdRef.current,
+                                sender: 'visitor',
+                                senderName: prechatContact.trim() || 'কাস্টমার',
+                                visitorContact: prechatContact.trim(),
+                                topic: submittedTitle,
+                                messageType: 'form_submitted',
+                                formTitle: submittedTitle,
+                                text: confirmText,
+                              }).catch(() => {});
+                            }}
+                          />
+                        </div>
+                      )}
 
                       {msg.ticketUid && (
                         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800">

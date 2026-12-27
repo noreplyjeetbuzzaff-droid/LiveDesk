@@ -256,5 +256,8 @@ export interface LiveChatSettings {
   welcomeAutoFormTitle?: string;
   welcomeAutoFormPrompt?: string;
   autoFormRules?: AutoFormRule[];
+  sheetSyncEnabled?: boolean;
+  sheetTitle?: string;
+  sheetAppsScriptUrl?: string;
   updatedAt?: any;
 }
