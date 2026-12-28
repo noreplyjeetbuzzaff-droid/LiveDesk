@@ -135,6 +135,8 @@ export interface FileAttachmentMeta {
   size: number;
   type: string;
   previewDataUrl?: string;
+  driveUrl?: string;
+  driveFileId?: string;
 }
 
 export type SubmissionFieldValue =

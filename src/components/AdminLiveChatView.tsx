@@ -36,7 +36,9 @@ import {
   syncTelegramPublicFormsToServer,
   testLiveChatSheetConnection,
   testTelegramNotification,
+  uploadImageToGoogleDrive,
 } from '../lib/api';
+import { APPS_SCRIPT_DRIVE_SHEETS_CODE } from '../lib/appsScriptTemplate';
 import {
   fetchFormTelegramConfig,
   saveFormTelegramConfig,
@@ -376,11 +378,25 @@ export function AdminLiveChatView({
     setSending(true);
     setShowEmoji(false);
     try {
+      let driveUrl = '';
+      if (img) {
+        const up = await uploadImageToGoogleDrive({
+          dataUrl: img,
+          fileName: `agent_${activeSession.id.slice(-8)}_${Date.now()}.jpg`,
+          mimeType: 'image/jpeg',
+          folderName: 'FormFlow Live Chat Images',
+          appsScriptUrl: settings.sheetAppsScriptUrl || '',
+        });
+        if (up.ok && up.url) driveUrl = up.url;
+      }
+      const messageBody = text || 'স্ক্রিনশট পাঠানো হয়েছে';
+      const displayText = driveUrl ? `${messageBody}\n📎 ${driveUrl}` : messageBody;
+
       await sendLiveChatMessage({
         sessionId: activeSession.id,
         sender: 'agent',
         senderName: settings.agentLabel || 'Live Agent',
-        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        text: displayText,
         messageType: override ? override.type : img ? 'image' : 'text',
         ...(img ? { imageDataUrl: img } : {}),
       });
@@ -391,7 +407,8 @@ export function AdminLiveChatView({
         visitorContact: activeSession.visitorContact || '',
         topic: activeSession.topic || 'সাধারণ সাপোর্ট',
         messageType: override ? override.type : img ? 'image' : 'text',
-        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        text: messageBody,
+        ...(driveUrl ? { driveUrl } : {}),
         formTitle: activeSession.formTitle || 'লাইভ চ্যাট',
         sheetSyncEnabled: settings.sheetSyncEnabled !== false,
         sheetTitle: settings.sheetTitle || 'Live Chat SMS',
@@ -1359,6 +1376,21 @@ export function AdminLiveChatView({
                 সেভ করুন
               </button>
             </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(APPS_SCRIPT_DRIVE_SHEETS_CODE);
+                  onNotify('Google Drive + Sheets Apps Script কোড কপি হয়েছে! স্ক্রিপ্টে পেস্ট করে New version ডিপ্লয় করুন।', 'success');
+                } catch {
+                  onNotify('কোড কপি করা যায়নি। সেটিংস থেকে চেষ্টা করুন।', 'error');
+                }
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+            >
+              <Copy className="w-3 h-3" />
+              Drive + Sheets Apps Script কোড কপি করুন
+            </button>
           </div>
         </div>
       )}

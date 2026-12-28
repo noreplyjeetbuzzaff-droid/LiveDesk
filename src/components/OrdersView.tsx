@@ -838,13 +838,23 @@ export function OrdersView({
                               className="w-20 h-20 rounded-md object-cover border border-slate-200 dark:border-slate-700"
                             />
                           )}
-                          <div className="text-[10px] space-y-0.5">
-                            <p className="font-medium text-slate-800 dark:text-slate-100">
+                          <div className="text-[10px] space-y-0.5 min-w-0">
+                            <p className="font-medium text-slate-800 dark:text-slate-100 truncate">
                               {val.name}
                             </p>
                             <p className="text-slate-500 tabular-nums">
                               {Math.max(1, Math.round(val.size / 1024))} KB · {val.type}
                             </p>
+                            {val.driveUrl && (
+                              <a
+                                href={val.driveUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-semibold hover:underline pt-0.5"
+                              >
+                                Google Drive-এ খুলুন
+                              </a>
+                            )}
                           </div>
                         </div>
                       ) : isPwd ? (

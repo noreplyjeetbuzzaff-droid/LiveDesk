@@ -17,6 +17,7 @@ import {
   callAppsScript,
   requestServerUid,
   triggerTelegramOrderAlert,
+  uploadImageToGoogleDrive,
   validateSubmissionOnServer,
 } from '../lib/api';
 import {
@@ -301,9 +302,41 @@ export function PublicFormView({
       }
 
       setSubmitStage('saving');
+      const enrichedData: Record<string, any> = { ...serverCheck.sanitizedData };
+      await Promise.allSettled(
+        form.fields
+          .filter((f) => f.type === 'image' || f.type === 'file')
+          .map(async (f) => {
+            const val = enrichedData[f.id];
+            if (
+              val &&
+              typeof val === 'object' &&
+              val.__kind === 'file' &&
+              typeof val.previewDataUrl === 'string' &&
+              val.previewDataUrl.startsWith('data:image/') &&
+              !val.driveUrl
+            ) {
+              const up = await uploadImageToGoogleDrive({
+                dataUrl: val.previewDataUrl,
+                fileName: `${form.slug || 'form'}_${f.id}_${val.name || 'image.jpg'}`,
+                mimeType: val.type || 'image/jpeg',
+                folderName: 'FormFlow Images',
+                appsScriptUrl: form.sheetConfig?.appsScriptUrl,
+              });
+              if (up.ok && up.url) {
+                enrichedData[f.id] = {
+                  ...val,
+                  driveUrl: up.url,
+                  ...(up.fileId ? { driveFileId: up.fileId } : {}),
+                };
+              }
+            }
+          }),
+      );
+
       const saved = await savePublicSubmission({
         form,
-        sanitizedData: serverCheck.sanitizedData,
+        sanitizedData: enrichedData,
         uidValue: finalUidValue,
         uidSignature: finalUidSignature,
         displayDateTime: serverCheck.displayDateTime,
@@ -331,7 +364,7 @@ export function PublicFormView({
                 uidValue: finalUidValue || saved.id,
                 displayDateTime: serverCheck.displayDateTime,
                 status: 'pending',
-                data: serverCheck.sanitizedData,
+                data: enrichedData,
                 fieldLabels,
               },
             },
@@ -345,12 +378,12 @@ export function PublicFormView({
             submissionId: saved.id,
             uidValue: finalUidValue || saved.id,
             displayDateTime: serverCheck.displayDateTime,
-            data: serverCheck.sanitizedData,
+            data: enrichedData,
             fieldLabels,
             fields: form.fields.map((f) => ({ id: f.id, label: f.label, type: f.type })),
           }),
         ]),
-        new Promise((resolve) => window.setTimeout(resolve, 4500)),
+        new Promise((resolve) => window.setTimeout(resolve, 8000)),
       ]);
 
       const elapsed = Date.now() - startedAt;

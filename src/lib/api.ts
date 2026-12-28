@@ -117,6 +117,8 @@ async function buildFallbackValidation(params: {
           size: Number(rawVal.size || 0),
           type: String(rawVal.type || 'application/octet-stream').slice(0, 100),
           ...(rawVal.previewDataUrl ? { previewDataUrl: String(rawVal.previewDataUrl) } : {}),
+          ...(rawVal.driveUrl ? { driveUrl: String(rawVal.driveUrl) } : {}),
+          ...(rawVal.driveFileId ? { driveFileId: String(rawVal.driveFileId) } : {}),
         };
       } else {
         sanitizedData[field.id] = null;
@@ -405,6 +407,12 @@ function sanitizeAppsScriptValue(val: unknown): unknown {
   if (typeof val === 'object' && !Array.isArray(val)) {
     const obj = val as Record<string, unknown>;
     if (obj.__kind === 'file') {
+      if (
+        typeof obj.driveUrl === 'string' &&
+        /^https:\/\/(drive\.google\.com|lh3\.googleusercontent\.com)\//.test(obj.driveUrl)
+      ) {
+        return obj.driveUrl;
+      }
       const name = String(obj.name || 'file');
       const kb = Math.max(1, Math.round(Number(obj.size || 0) / 1024));
       return `${name} (${kb} KB)`;
@@ -521,6 +529,41 @@ export async function callAppsScript(
     throw new Error(parsed?.error || 'Google Apps Script অপারেশন ব্যর্থ হয়েছে।');
   }
   return parsed;
+}
+
+export async function uploadImageToGoogleDrive(params: {
+  dataUrl: string;
+  fileName: string;
+  mimeType?: string;
+  folderName?: string;
+  appsScriptUrl?: string;
+}): Promise<{ ok: boolean; url?: string; fileId?: string; needsScriptUpdate?: boolean; error?: string }> {
+  const targetUrl = resolveAppsScriptUrl(params.appsScriptUrl);
+  try {
+    const res = await fetch('/api/drive/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: targetUrl,
+        dataUrl: params.dataUrl,
+        fileName: params.fileName,
+        mimeType: params.mimeType || 'image/jpeg',
+        folderName: params.folderName || 'FormFlow Images',
+      }),
+    });
+    const data = await tryParseJson(res);
+    if (res.ok && data?.ok && data?.url) {
+      return { ok: true, url: String(data.url), fileId: String(data.fileId || '') };
+    }
+    return {
+      ok: false,
+      needsScriptUpdate: Boolean(data?.needsScriptUpdate || res.status === 501),
+      error: data?.error || 'Google Drive-এ ছবি আপলোড করা যায়নি।',
+    };
+  } catch {
+    // Non-fatal fallback for static runtime
+    return { ok: false, error: 'Google Drive সংযোগ ব্যর্থ হয়েছে।' };
+  }
 }
 
 // ------------------------------------------------------------------
@@ -732,6 +775,7 @@ export async function logLiveChatSmsToSheet(params: {
   topic?: string;
   messageType?: string;
   text: string;
+  driveUrl?: string;
   formTitle?: string;
   sheetSyncEnabled?: boolean;
   sheetTitle?: string;

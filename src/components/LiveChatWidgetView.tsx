@@ -20,6 +20,7 @@ import {
   logLiveChatSmsToSheet,
   pollTelegramFormCommandsForSession,
   triggerLiveChatTelegramAlert,
+  uploadImageToGoogleDrive,
 } from '../lib/api';
 import {
   clearVisitorSessionId,
@@ -541,7 +542,7 @@ export function LiveChatWidgetView({
         senderName: visitorName,
         visitorContact: prechatContact.trim(),
         topic: 'অনলাইন কাস্টমার সার্ভিস',
-        messageType: 'text',
+        messageType: 'new_chat',
         text: msg,
         formTitle,
         sheetSyncEnabled: latestSettings.sheetSyncEnabled !== false,
@@ -661,11 +662,25 @@ export function LiveChatWidgetView({
     setShowEmoji(false);
     setErrorMsg(null);
     try {
+      let driveUrl = '';
+      if (img) {
+        const up = await uploadImageToGoogleDrive({
+          dataUrl: img,
+          fileName: `livechat_${sessionId.slice(-8)}_${Date.now()}.jpg`,
+          mimeType: 'image/jpeg',
+          folderName: 'FormFlow Live Chat Images',
+          appsScriptUrl: settings.sheetAppsScriptUrl || '',
+        });
+        if (up.ok && up.url) driveUrl = up.url;
+      }
+      const messageBody = text || 'স্ক্রিনশট পাঠানো হয়েছে';
+      const displayText = driveUrl ? `${messageBody}\n📎 ${driveUrl}` : messageBody;
+
       await sendLiveChatMessage({
         sessionId,
         sender: 'visitor',
         senderName: sessionData?.visitorName || 'কাস্টমার',
-        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        text: displayText,
         messageType: img ? 'image' : 'text',
         ...(img ? { imageDataUrl: img } : {}),
       });
@@ -674,7 +689,7 @@ export function LiveChatWidgetView({
         visitorName: sessionData?.visitorName || 'কাস্টমার',
         visitorContact: sessionData?.visitorContact,
         topic: sessionData?.topic,
-        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        text: displayText,
         messageType: img ? 'image' : 'text',
       }).catch(() => {});
       logLiveChatSmsToSheet({
@@ -684,7 +699,8 @@ export function LiveChatWidgetView({
         visitorContact: sessionData?.visitorContact,
         topic: sessionData?.topic,
         messageType: img ? 'image' : 'text',
-        text: text || 'স্ক্রিনশট পাঠানো হয়েছে',
+        text: messageBody,
+        ...(driveUrl ? { driveUrl } : {}),
         formTitle,
         sheetSyncEnabled: settings.sheetSyncEnabled !== false,
         sheetTitle: settings.sheetTitle || 'Live Chat SMS',

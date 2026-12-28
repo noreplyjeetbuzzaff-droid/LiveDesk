@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { CheckCircle2, LogOut, Moon, Save, Sun } from 'lucide-react';
+import { CheckCircle2, Copy, LogOut, Moon, Save, Sun } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { callAppsScript, DEFAULT_APPS_SCRIPT_URL, isValidAppsScriptUrl } from '../lib/api';
+import { APPS_SCRIPT_DRIVE_SHEETS_CODE } from '../lib/appsScriptTemplate';
 import type { AppSettings } from '../types/form';
 
 interface SettingsViewProps {
@@ -34,6 +35,7 @@ export function SettingsView({
   );
   const [testingScript, setTestingScript] = useState(false);
   const [scriptStatus, setScriptStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const handleTestScript = async () => {
@@ -49,9 +51,12 @@ export function SettingsView({
     setScriptStatus(null);
     try {
       const res = await callAppsScript({ action: 'ping' }, cleaned);
+      const driveMsg = res.driveSupported
+        ? ' · Google Drive আপলোড চালু'
+        : ' · Google Drive চালু করতে নিচের কোডটি আপডেট করুন';
       setScriptStatus({
         ok: true,
-        text: `সংযুক্ত: "${res.spreadsheetName || 'Google Sheet'}" (${Array.isArray(res.sheets) ? res.sheets.length : 1}টি ট্যাব)`,
+        text: `সংযুক্ত: "${res.spreadsheetName || 'Google Sheet'}" (${Array.isArray(res.sheets) ? res.sheets.length : 1}টি ট্যাব)${driveMsg}`,
       });
     } catch (err: any) {
       setScriptStatus({
@@ -172,6 +177,27 @@ export function SettingsView({
               {scriptStatus.text}
             </p>
           )}
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Google Sheets + Google Drive ছবি আপলোড চালু করতে এই Apps Script কোডটি পেস্ট করে New version ডিপ্লয় করুন।
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(APPS_SCRIPT_DRIVE_SHEETS_CODE);
+                  setCopiedCode(true);
+                  window.setTimeout(() => setCopiedCode(false), 2000);
+                } catch {
+                  // ignore clipboard failure
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              {copiedCode ? 'কোড কপি হয়েছে!' : 'Drive + Sheets কোড কপি করুন'}
+            </button>
+          </div>
         </div>
 
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">

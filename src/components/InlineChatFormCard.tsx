@@ -16,6 +16,7 @@ import {
   callAppsScript,
   requestServerUid,
   triggerTelegramOrderAlert,
+  uploadImageToGoogleDrive,
   validateSubmissionOnServer,
 } from '../lib/api';
 import {
@@ -225,9 +226,42 @@ export function InlineChatFormCard({
         return;
       }
 
+      // Upload image attachments to Google Drive (non-fatal if Apps Script isn't upgraded yet)
+      const enrichedData: Record<string, any> = { ...serverCheck.sanitizedData };
+      await Promise.allSettled(
+        form.fields
+          .filter((f) => f.type === 'image' || f.type === 'file')
+          .map(async (f) => {
+            const val = enrichedData[f.id];
+            if (
+              val &&
+              typeof val === 'object' &&
+              val.__kind === 'file' &&
+              typeof val.previewDataUrl === 'string' &&
+              val.previewDataUrl.startsWith('data:image/') &&
+              !val.driveUrl
+            ) {
+              const up = await uploadImageToGoogleDrive({
+                dataUrl: val.previewDataUrl,
+                fileName: `${form.slug || 'form'}_${f.id}_${val.name || 'image.jpg'}`,
+                mimeType: val.type || 'image/jpeg',
+                folderName: 'FormFlow Images',
+                appsScriptUrl: form.sheetConfig?.appsScriptUrl,
+              });
+              if (up.ok && up.url) {
+                enrichedData[f.id] = {
+                  ...val,
+                  driveUrl: up.url,
+                  ...(up.fileId ? { driveFileId: up.fileId } : {}),
+                };
+              }
+            }
+          }),
+      );
+
       const saved = await savePublicSubmission({
         form,
-        sanitizedData: serverCheck.sanitizedData,
+        sanitizedData: enrichedData,
         uidValue: serverCheck.uidValue,
         uidSignature: serverCheck.uidSignature,
         displayDateTime: serverCheck.displayDateTime,
@@ -244,38 +278,41 @@ export function InlineChatFormCard({
         fieldLabels[f.id] = f.label;
       }
 
-      // Non-blocking Google Sheets push via Apps Script (falls back to default URL automatically)
-      callAppsScript(
-        {
-          action: 'submit',
-          sheetTitle: (form.sheetConfig?.sheetTitle || form.name || 'Orders').slice(0, 80),
-          formTitle: form.title,
-          fields: form.fields,
-          submission: {
-            id: saved.id,
+      // Wait briefly (up to 8s) so Google Sheets write completes reliably before showing receipt
+      await Promise.race([
+        Promise.allSettled([
+          callAppsScript(
+            {
+              action: 'submit',
+              sheetTitle: (form.sheetConfig?.sheetTitle || form.name || 'Orders').slice(0, 80),
+              formTitle: form.title,
+              fields: form.fields,
+              submission: {
+                id: saved.id,
+                uidValue: finalUid,
+                displayDateTime: saved.displayDateTime,
+                status: 'pending',
+                data: enrichedData,
+                fieldLabels,
+              },
+            },
+            form.sheetConfig?.appsScriptUrl,
+          ).catch((err) => {
+            console.warn('Inline chat form Apps Script sync skipped:', err);
+          }),
+          triggerTelegramOrderAlert({
+            formId: form.id,
+            formTitle: form.title,
+            submissionId: saved.id,
             uidValue: finalUid,
             displayDateTime: saved.displayDateTime,
-            status: 'pending',
-            data: serverCheck.sanitizedData,
+            data: enrichedData,
             fieldLabels,
-          },
-        },
-        form.sheetConfig?.appsScriptUrl,
-      ).catch((err) => {
-        console.warn('Inline chat form Apps Script sync skipped:', err);
-      });
-
-      // Non-blocking Telegram alert (masks password fields server-side)
-      triggerTelegramOrderAlert({
-        formId: form.id,
-        formTitle: form.title,
-        submissionId: saved.id,
-        uidValue: finalUid,
-        displayDateTime: saved.displayDateTime,
-        data: serverCheck.sanitizedData,
-        fieldLabels,
-        fields: form.fields.map((f) => ({ id: f.id, label: f.label, type: f.type })),
-      }).catch(() => {});
+            fields: form.fields.map((f) => ({ id: f.id, label: f.label, type: f.type })),
+          }).catch(() => {}),
+        ]),
+        new Promise((resolve) => window.setTimeout(resolve, 8000)),
+      ]);
 
       setSubmittedReceipt({
         uidValue: finalUid,

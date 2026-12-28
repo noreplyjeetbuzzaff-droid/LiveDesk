@@ -22,6 +22,7 @@ import {
   requestServerUid,
   triggerLiveChatTelegramAlert,
   triggerTelegramOrderAlert,
+  uploadImageToGoogleDrive,
 } from '../lib/api';
 import { savePublicSubmission } from '../lib/firestoreService';
 import {
@@ -495,8 +496,10 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       senderName: prechatContact.trim() || 'কাস্টমার',
       visitorContact: prechatContact.trim(),
       topic: form.title || 'অনলাইন কাস্টমার সার্ভিস',
-      messageType: 'text',
+      messageType: 'new_chat',
       text: msg,
+      formTitle: form.title || 'কাস্টমার কেয়ার চ্যাট',
+      appsScriptUrl: form.sheetConfig?.appsScriptUrl || '',
     }).catch(() => {});
     queueAgentReply('root', 400);
   };
@@ -562,20 +565,42 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     });
   };
 
-  const handleSendMessage = (e?: React.FormEvent) => {
+  const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (chatClosed) return;
     const txt = composerText.trim();
-    if (!txt && !pendingImage) return;
+    const imgToSend = pendingImage;
+    if (!txt && !imgToSend) return;
     resetUserActivity();
+    setComposerText('');
+    setPendingImage(null);
+    setShowEmoji(false);
+    setSubmitError(null);
+
+    let driveUrl = '';
+    if (imgToSend?.previewDataUrl) {
+      const up = await uploadImageToGoogleDrive({
+        dataUrl: imgToSend.previewDataUrl,
+        fileName: imgToSend.name || `chat_${Date.now()}.jpg`,
+        mimeType: imgToSend.type || 'image/jpeg',
+        folderName: 'FormFlow Live Chat Images',
+        appsScriptUrl: form.sheetConfig?.appsScriptUrl,
+      });
+      if (up.ok && up.url) {
+        driveUrl = up.url;
+      }
+    }
+    const finalImg = imgToSend && driveUrl ? { ...imgToSend, driveUrl } : imgToSend;
+    const bodyText = txt || 'স্ক্রিনশট পাঠানো হয়েছে';
+    const displayText = driveUrl ? `${bodyText}\n📎 ${driveUrl}` : bodyText;
 
     setMessages((prev) => [
       ...prev,
       {
         id: nextId(),
         sender: 'user',
-        text: txt || 'স্ক্রিনশট পাঠানো হয়েছে',
-        ...(pendingImage ? { image: pendingImage } : {}),
+        text: displayText,
+        ...(finalImg ? { image: finalImg } : {}),
       },
     ]);
     triggerLiveChatTelegramAlert({
@@ -583,8 +608,8 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       visitorName: prechatContact.trim() || 'কাস্টমার',
       visitorContact: prechatContact.trim(),
       topic: selectedTopic,
-      text: txt || 'স্ক্রিনশট পাঠানো হয়েছে',
-      messageType: pendingImage ? 'image' : 'text',
+      text: displayText,
+      messageType: finalImg ? 'image' : 'text',
     }).catch(() => {});
     logLiveChatSmsToSheet({
       sessionId: chatSessionIdRef.current,
@@ -592,13 +617,12 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       senderName: prechatContact.trim() || 'কাস্টমার',
       visitorContact: prechatContact.trim(),
       topic: selectedTopic,
-      messageType: pendingImage ? 'image' : 'text',
-      text: txt || 'স্ক্রিনশট পাঠানো হয়েছে',
+      messageType: finalImg ? 'image' : 'text',
+      text: bodyText,
+      ...(driveUrl ? { driveUrl } : {}),
+      formTitle: form.title || 'কাস্টমার কেয়ার চ্যাট',
+      appsScriptUrl: form.sheetConfig?.appsScriptUrl || '',
     }).catch(() => {});
-    setComposerText('');
-    setPendingImage(null);
-    setShowEmoji(false);
-    setSubmitError(null);
   };
 
   const handleSubmitTicket = async () => {
@@ -661,10 +685,27 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
         }
       }
       if (attachedImage) {
+        let finalAttached = attachedImage;
+        if (attachedImage.previewDataUrl && !attachedImage.driveUrl) {
+          const up = await uploadImageToGoogleDrive({
+            dataUrl: attachedImage.previewDataUrl,
+            fileName: attachedImage.name || `ticket_${uidTok.uid}.jpg`,
+            mimeType: attachedImage.type || 'image/jpeg',
+            folderName: 'FormFlow Images',
+            appsScriptUrl: form.sheetConfig?.appsScriptUrl,
+          });
+          if (up.ok && up.url) {
+            finalAttached = {
+              ...attachedImage,
+              driveUrl: up.url,
+              ...(up.fileId ? { driveFileId: up.fileId } : {}),
+            };
+          }
+        }
         if (imgField) {
-          sanitizedData[imgField.id] = attachedImage;
+          sanitizedData[imgField.id] = finalAttached;
         } else {
-          sanitizedData.chat_screenshot = attachedImage;
+          sanitizedData.chat_screenshot = finalAttached;
           fieldLabels.chat_screenshot = 'স্ক্রিনশট';
         }
       }
@@ -714,7 +755,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
             fields: form.fields.map((f) => ({ id: f.id, label: f.label, type: f.type })),
           }),
         ]),
-        new Promise((resolve) => window.setTimeout(resolve, 4000)),
+        new Promise((resolve) => window.setTimeout(resolve, 8000)),
       ]);
 
       setSubmittedUid(uidTok.uid);

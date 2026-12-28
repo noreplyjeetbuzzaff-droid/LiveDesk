@@ -274,7 +274,7 @@ function buildRowFromHeaders(
 function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   // Health endpoint
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -499,9 +499,24 @@ function createApp() {
             ) {
               previewDataUrl = val.previewDataUrl;
             }
-            sanitizedData[fid] = previewDataUrl
-              ? { __kind: 'file', name: fileName, size: fileSize, type: fileType, previewDataUrl }
-              : { __kind: 'file', name: fileName, size: fileSize, type: fileType };
+            const safeDriveUrl =
+              typeof val.driveUrl === 'string' &&
+              /^https:\/\/(drive\.google\.com|lh3\.googleusercontent\.com)\//.test(val.driveUrl)
+                ? val.driveUrl.slice(0, 500)
+                : undefined;
+            const safeDriveFileId =
+              typeof val.driveFileId === 'string' && /^[a-zA-Z0-9_\-]{10,128}$/.test(val.driveFileId)
+                ? val.driveFileId
+                : undefined;
+            sanitizedData[fid] = {
+              __kind: 'file',
+              name: fileName,
+              size: fileSize,
+              type: fileType,
+              ...(previewDataUrl ? { previewDataUrl } : {}),
+              ...(safeDriveUrl ? { driveUrl: safeDriveUrl } : {}),
+              ...(safeDriveFileId ? { driveFileId: safeDriveFileId } : {}),
+            };
           } else {
             if (required) fieldErrors[fid] = `${label} আপলোড করা আবশ্যক।`;
             sanitizedData[fid] = null;
@@ -1016,6 +1031,12 @@ function createApp() {
     if (typeof val === 'object' && !Array.isArray(val)) {
       const obj = val as Record<string, unknown>;
       if (obj.__kind === 'file') {
+        if (
+          typeof obj.driveUrl === 'string' &&
+          /^https:\/\/(drive\.google\.com|lh3\.googleusercontent\.com)\//.test(obj.driveUrl)
+        ) {
+          return sanitizeCellValue(obj.driveUrl);
+        }
         const name = String(obj.name || 'file');
         const kb = Math.max(1, Math.round(Number(obj.size || 0) / 1024));
         return sanitizeCellValue(`${name} (${kb} KB)`);
@@ -1111,6 +1132,60 @@ function createApp() {
     }
   });
 
+  // Upload image to owner's Google Drive via Apps Script DriveApp Web App
+  app.post('/api/drive/upload', async (req: Request, res: Response) => {
+    const rawUrl = String(req.body?.url || liveChatSheetConfig?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL).trim();
+    const targetUrl = APPS_SCRIPT_URL_RE.test(rawUrl) ? rawUrl : DEFAULT_APPS_SCRIPT_URL;
+    const dataUrl = String(req.body?.dataUrl || '').trim();
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+      res.status(400).json({ ok: false, error: 'সঠিক ছবির ডেটা পাওয়া যায়নি।' });
+      return;
+    }
+    if (dataUrl.length > 5_000_000) {
+      res.status(413).json({ ok: false, error: 'ছবির আকার অনেক বড়। ছোট ছবি দিন।' });
+      return;
+    }
+    const fileName = String(req.body?.fileName || `image_${Date.now()}.jpg`)
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .slice(0, 120);
+    const mimeType = String(req.body?.mimeType || 'image/jpeg').slice(0, 80);
+    const folderName = String(req.body?.folderName || 'FormFlow Images').trim().slice(0, 80) || 'FormFlow Images';
+
+    try {
+      const result = await postToAppsScriptWithRetry(targetUrl, {
+        action: 'upload_image',
+        fileName,
+        mimeType,
+        folderName,
+        dataUrl,
+      });
+      if (!result.ok || result.parsed?.ok === false) {
+        const msg = String(result.parsed?.error || '');
+        const needsScriptUpdate = msg.toLowerCase().includes('unknown action');
+        res.status(needsScriptUpdate ? 501 : 502).json({
+          ok: false,
+          needsScriptUpdate,
+          error: needsScriptUpdate
+            ? 'Google Drive আপলোড চালু করতে Apps Script কোডটি আপডেট করে নতুন ভার্সন ডিপ্লয় করুন।'
+            : msg || 'Google Drive-এ ছবি আপলোড করা যায়নি।',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        fileId: result.parsed?.fileId || '',
+        url: result.parsed?.url || result.parsed?.viewUrl || '',
+        name: result.parsed?.name || fileName,
+        folderName: result.parsed?.folderName || folderName,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        ok: false,
+        error: err?.message || 'Google Drive সার্ভারে সংযোগ করা যায়নি।',
+      });
+    }
+  });
+
   // ------------------------------------------------------------------
   // Telegram Bot Per-Form Notification Routes (credentials stay server-side)
   // ------------------------------------------------------------------
@@ -1156,6 +1231,9 @@ function createApp() {
       const obj = val as Record<string, unknown>;
       if (obj.__kind === 'file' && typeof obj.name === 'string') {
         const kb = Math.max(1, Math.round(Number(obj.size || 0) / 1024));
+        if (typeof obj.driveUrl === 'string' && obj.driveUrl.startsWith('https://')) {
+          return `${obj.name} (${kb} KB)\n   🔗 ${obj.driveUrl}`;
+        }
         return `${obj.name} (${kb} KB)`;
       }
       return '';
@@ -1435,12 +1513,14 @@ function createApp() {
 
     const payload = {
       action: 'submit',
+      allowDuplicateUid: true,
       sheetTitle: safeTitle,
       formTitle: safeTitle,
       fields: LIVE_CHAT_SHEET_FIELDS,
       submission: {
+        // Use unique rowId for uidValue so Apps Script never skips later messages in the same chat session as duplicates
         id: sanitizeCellValue(opts.rowId),
-        uidValue: sanitizeCellValue(opts.sessionId.slice(0, 64)),
+        uidValue: sanitizeCellValue(opts.rowId),
         displayDateTime: formatDhakaNow(),
         status: opts.status || 'pending',
         data,
@@ -1502,7 +1582,14 @@ function createApp() {
     const contact = String(req.body?.visitorContact || '').trim().slice(0, 120);
     const topic = String(req.body?.topic || 'সাধারণ সাপোর্ট').trim().slice(0, 120);
     const messageType = String(req.body?.messageType || 'text').trim().slice(0, 32);
-    const text = String(req.body?.text || '').trim().slice(0, 1800);
+    const rawText = String(req.body?.text || '').trim().slice(0, 1800);
+    const driveUrl = String(req.body?.driveUrl || '').trim();
+    const safeDriveUrl = /^https:\/\/(drive\.google\.com|lh3\.googleusercontent\.com)\//.test(driveUrl)
+      ? driveUrl
+      : '';
+    const text = safeDriveUrl
+      ? `${rawText || 'স্ক্রিনশট পাঠানো হয়েছে'}\n${safeDriveUrl}`.slice(0, 1800)
+      : rawText;
     const formTitle = String(req.body?.formTitle || 'লাইভ চ্যাট').trim().slice(0, 140);
     const rawScriptUrl = String(req.body?.appsScriptUrl || '').trim();
     const scriptUrl = rawScriptUrl && APPS_SCRIPT_URL_RE.test(rawScriptUrl)
@@ -1511,10 +1598,10 @@ function createApp() {
     const sheetTitle = sanitizeSheetTitle(
       String(req.body?.sheetTitle || liveChatSheetConfig.sheetTitle || 'Live Chat SMS'),
     );
-    const rowId = `lc_${Date.now().toString(36)}_${randomAlphaNum(5).toLowerCase()}`;
+    const rowId = `lc_${Date.now().toString(36)}_${randomAlphaNum(6).toLowerCase()}`;
 
     try {
-      await sendLiveChatRowToAppsScript({
+      const parsed = await sendLiveChatRowToAppsScript({
         scriptUrl,
         sheetTitle,
         rowId,
@@ -1528,7 +1615,7 @@ function createApp() {
         formTitle,
         status: senderRaw === 'agent' ? 'approved' : 'pending',
       });
-      res.json({ ok: true, logged: true, sheetTitle });
+      res.json({ ok: true, logged: !parsed?.skipped, skipped: Boolean(parsed?.skipped), sheetTitle });
     } catch (err: any) {
       console.warn('Live chat sheet log failed:', err?.message || 'unknown');
       res.status(502).json({ ok: false, error: err?.message || 'Google Sheet-এ SMS সেভ করা যায়নি।' });
