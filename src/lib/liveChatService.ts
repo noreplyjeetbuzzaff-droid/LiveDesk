@@ -182,6 +182,28 @@ export async function fetchLiveChatSettings(): Promise<LiveChatSettings> {
   }
 }
 
+export function subscribeLiveChatSettings(
+  onUpdate: (settings: LiveChatSettings) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(DEFAULT_LIVE_CHAT_SETTINGS);
+        return;
+      }
+      onUpdate({
+        ...DEFAULT_LIVE_CHAT_SETTINGS,
+        ...(snap.data() as Partial<LiveChatSettings>),
+        id: LIVE_CHAT_CONFIG_ID,
+      });
+    },
+    () => {
+      // non-fatal fallback keeps previous settings
+    },
+  );
+}
+
 export function matchAutoFormRule(
   settings: LiveChatSettings,
   rawText: string,

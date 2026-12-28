@@ -26,6 +26,12 @@ import {
 } from '../lib/api';
 import { savePublicSubmission } from '../lib/firestoreService';
 import {
+  DEFAULT_LIVE_CHAT_SETTINGS,
+  fetchLiveChatSettings,
+  matchAutoFormRule,
+  subscribeLiveChatSettings,
+} from '../lib/liveChatService';
+import {
   compressImageToDataUrl,
   formatDhakaDateTime,
   generateSafeSlug,
@@ -33,6 +39,7 @@ import {
 import type {
   DynamicForm,
   FileAttachmentMeta,
+  LiveChatSettings,
   SubmissionFieldValue,
 } from '../types/form';
 import { InlineChatFormCard } from './InlineChatFormCard';
@@ -291,6 +298,46 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
   const chatSessionIdRef = useRef<string>(`formchat_${Date.now()}_${generateSafeSlug(8)}`);
   const handledTgCmdsRef = useRef<Set<string>>(new Set());
   const lastUserActivityRef = useRef<number>(Date.now());
+  const liveSettingsRef = useRef<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
+  const autoSentAtRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const unsub = subscribeLiveChatSettings((cfg) => {
+      liveSettingsRef.current = cfg;
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
+
+  const maybeAutoSendFormInline = (
+    formSlug: string,
+    fTitle: string,
+    prompt?: string,
+    delayMs = 900,
+  ) => {
+    const cleanSlug = (formSlug || '').trim();
+    if (!cleanSlug) return;
+    const now = Date.now();
+    if (now - (autoSentAtRef.current[cleanSlug] || 0) < 5 * 60 * 1000) return;
+    autoSentAtRef.current[cleanSlug] = now;
+    const promptText =
+      (prompt || '').trim() ||
+      `দ্রুত সমাধানের জন্য অনুগ্রহ করে নিচের "${fTitle || 'অনলাইন ফর্ম'}" ফর্মটি পূরণ করে সাবমিট করুন।`;
+    window.setTimeout(() => {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: nextId(),
+          sender: 'agent',
+          text: promptText,
+          messageType: 'form_link',
+          formSlug: cleanSlug,
+          formTitle: (fTitle || 'অনলাইন ফর্ম').trim(),
+        },
+      ]);
+    }, delayMs);
+  };
 
   const resetUserActivity = () => {
     lastUserActivityRef.current = Date.now();
@@ -455,6 +502,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     setChatClosed(false);
     resetUserActivity();
     handledTgCmdsRef.current.clear();
+    autoSentAtRef.current = {};
     chatSessionIdRef.current = `formchat_${Date.now()}_${generateSafeSlug(8)}`;
   };
 
@@ -503,6 +551,23 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       appsScriptUrl: form.sheetConfig?.appsScriptUrl || '',
     }).catch(() => {});
     queueAgentReply('root', 400);
+    fetchLiveChatSettings()
+      .catch(() => liveSettingsRef.current)
+      .then((latest) => {
+        liveSettingsRef.current = latest;
+        if (!latest.autoFormEnabled) return;
+        const matched = matchAutoFormRule(latest, msg);
+        if (matched) {
+          maybeAutoSendFormInline(matched.formSlug, matched.formTitle, matched.prompt, 1000);
+        } else if (latest.welcomeAutoFormSlug) {
+          maybeAutoSendFormInline(
+            latest.welcomeAutoFormSlug,
+            latest.welcomeAutoFormTitle || 'অনলাইন ফর্ম',
+            latest.welcomeAutoFormPrompt,
+            1000,
+          );
+        }
+      });
   };
 
   const handleQuickButtonClick = (btn: QuickButton) => {
@@ -541,6 +606,15 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     }).catch(() => {});
     if (btn.nextNode) {
       queueAgentReply(btn.nextNode, 480);
+    }
+    const matchedBtnRule = matchAutoFormRule(liveSettingsRef.current, btn.label);
+    if (matchedBtnRule) {
+      maybeAutoSendFormInline(
+        matchedBtnRule.formSlug,
+        matchedBtnRule.formTitle,
+        matchedBtnRule.prompt,
+        950,
+      );
     }
   };
 
@@ -624,6 +698,17 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       formTitle: form.title || 'কাস্টমার কেয়ার চ্যাট',
       appsScriptUrl: form.sheetConfig?.appsScriptUrl || '',
     }).catch(() => {});
+    if (txt) {
+      const matchedMsgRule = matchAutoFormRule(liveSettingsRef.current, txt);
+      if (matchedMsgRule) {
+        maybeAutoSendFormInline(
+          matchedMsgRule.formSlug,
+          matchedMsgRule.formTitle,
+          matchedMsgRule.prompt,
+          700,
+        );
+      }
+    }
   };
 
   const handleSubmitTicket = async () => {
@@ -801,7 +886,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
             style={{
               background: `linear-gradient(180deg, ${accent} 0%, ${accent}C8 46%, #FFFFFF 82%)`,
             }}
-            className="flex-1 flex flex-col px-5 pt-6 pb-8 justify-start"
+            className="flex-1 flex flex-col px-5 pt-6 pb-8 justify-center"
           >
             {/* Top Bar: Blue Globe Badge + Agent Avatars +29 */}
             <div className="flex items-center justify-between gap-3">
@@ -873,14 +958,16 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
                 <span>সাধারণত দ্রুত রিপ্লাই দেওয়া হয়</span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setStep('prechat')}
-                style={{ backgroundColor: accent }}
-                className="w-full h-11 rounded-full text-white text-[13px] font-semibold shadow-md hover:opacity-95 transition-opacity"
-              >
-                Start Conversation
-              </button>
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setStep('prechat')}
+                  style={{ backgroundColor: accent }}
+                  className="inline-flex items-center justify-center px-8 h-11 rounded-full text-white text-[13px] font-semibold shadow-md hover:opacity-95 transition-opacity"
+                >
+                  Start Conversation
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -968,7 +1055,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
               </div>
             </div>
 
-            <div className="px-4 pt-3 pb-[max(18px,env(safe-area-inset-bottom))] shrink-0 bg-white space-y-1.5">
+            <div className="px-4 pt-3 pb-[max(18px,env(safe-area-inset-bottom))] shrink-0 bg-white">
               <button
                 type="submit"
                 style={{ backgroundColor: accent }}
@@ -976,9 +1063,6 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
               >
                 Submit
               </button>
-              <p className="text-[13px] text-center text-slate-500 leading-snug">
-                আপনার তথ্য ও বার্তা লিখে উপরের Submit বাটনে ক্লিক করুন।
-              </p>
             </div>
           </form>
         )}

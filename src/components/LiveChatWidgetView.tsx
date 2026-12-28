@@ -38,6 +38,7 @@ import {
   setLiveChatTyping,
   subscribeLiveChatMessages,
   subscribeLiveChatSession,
+  subscribeLiveChatSettings,
 } from '../lib/liveChatService';
 import { compressImageToDataUrl } from '../lib/validation';
 import type {
@@ -256,14 +257,16 @@ export function LiveChatWidgetView({
     setInactivityRemainingSec(null);
   };
 
-  // Load branding config
+  const settingsRef = useRef<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
+
+  // Real-time branding + Auto Form Sender config (zero stale state)
   useEffect(() => {
-    let alive = true;
-    fetchLiveChatSettings().then((cfg) => {
-      if (alive) setSettings(cfg);
+    const unsub = subscribeLiveChatSettings((cfg) => {
+      settingsRef.current = cfg;
+      setSettings(cfg);
     });
     return () => {
-      alive = false;
+      unsub();
     };
   }, []);
 
@@ -470,6 +473,7 @@ export function LiveChatWidgetView({
     fTitle: string,
     prompt?: string,
     delayMs = 850,
+    cfgOverride?: LiveChatSettings,
   ) => {
     const cleanSlug = (formSlug || '').trim();
     if (!cleanSlug) return;
@@ -477,6 +481,7 @@ export function LiveChatWidgetView({
     const lastSent = autoSentAtRef.current[cleanSlug] || 0;
     if (now - lastSent < 5 * 60 * 1000) return;
     autoSentAtRef.current[cleanSlug] = now;
+    const activeCfg = cfgOverride || settingsRef.current;
     const promptText =
       (prompt || '').trim() ||
       `দ্রুত সমাধানের জন্য অনুগ্রহ করে নিচের "${fTitle || 'অনলাইন ফর্ম'}" ফর্মটি পূরণ করে সাবমিট করুন।`;
@@ -486,15 +491,16 @@ export function LiveChatWidgetView({
         await sendLiveChatMessage({
           sessionId: sid,
           sender: 'system',
-          senderName: settings.agentLabel || `${brand} Live Agent`,
+          senderName: activeCfg.agentLabel || `${activeCfg.brandTitle || brand} Live Agent`,
           text: promptText,
           messageType: 'form_link',
           formSlug: cleanSlug,
           formTitle: (fTitle || 'অনলাইন ফর্ম').trim(),
           updateSessionUnread: false,
         });
-      } catch {
-        // reset cooldown if Firestore rejected the auto-form send
+      } catch (err) {
+        // Reset cooldown if Firestore rejected the auto-form send
+        console.warn('Auto form send failed:', err);
         delete autoSentAtRef.current[cleanSlug];
       }
     }, delayMs);
@@ -534,7 +540,8 @@ export function LiveChatWidgetView({
         isNewChat: true,
       }).catch(() => {});
 
-      const latestSettings = await fetchLiveChatSettings().catch(() => settings);
+      const latestSettings = await fetchLiveChatSettings().catch(() => settingsRef.current);
+      settingsRef.current = latestSettings;
       setSettings(latestSettings);
       logLiveChatSmsToSheet({
         sessionId: newSid,
@@ -550,7 +557,7 @@ export function LiveChatWidgetView({
         sheetTitle: latestSettings.sheetTitle || 'Live Chat SMS',
         appsScriptUrl: latestSettings.sheetAppsScriptUrl || '',
       }).catch(() => {});
-      await pushMenuSystemMessage(newSid, 'root', 450);
+      await pushMenuSystemMessage(newSid, 'root', 400);
 
       if (latestSettings.autoFormEnabled) {
         const matchedRule = matchAutoFormRule(latestSettings, msg);
@@ -560,7 +567,8 @@ export function LiveChatWidgetView({
             matchedRule.formSlug,
             matchedRule.formTitle,
             matchedRule.prompt,
-            950,
+            1050,
+            latestSettings,
           );
         } else if (latestSettings.welcomeAutoFormSlug) {
           maybeAutoSendForm(
@@ -568,7 +576,8 @@ export function LiveChatWidgetView({
             latestSettings.welcomeAutoFormSlug,
             latestSettings.welcomeAutoFormTitle || 'অনলাইন ফর্ম',
             latestSettings.welcomeAutoFormPrompt,
-            950,
+            1050,
+            latestSettings,
           );
         }
       }
@@ -616,14 +625,15 @@ export function LiveChatWidgetView({
         appsScriptUrl: settings.sheetAppsScriptUrl || '',
       }).catch(() => {});
       await pushMenuSystemMessage(sessionId, btn.next, 480);
-      const matchedRule = matchAutoFormRule(settings, btn.label);
+      const matchedRule = matchAutoFormRule(settingsRef.current, btn.label);
       if (matchedRule) {
         maybeAutoSendForm(
           sessionId,
           matchedRule.formSlug,
           matchedRule.formTitle,
           matchedRule.prompt,
-          950,
+          1000,
+          settingsRef.current,
         );
       }
     } catch {
@@ -708,7 +718,8 @@ export function LiveChatWidgetView({
         appsScriptUrl: settings.sheetAppsScriptUrl || '',
       }).catch(() => {});
       if (text) {
-        const matchedRule = matchAutoFormRule(settings, text);
+        const latestCfg = settingsRef.current;
+        const matchedRule = matchAutoFormRule(latestCfg, text);
         if (matchedRule) {
           maybeAutoSendForm(
             sessionId,
@@ -716,6 +727,7 @@ export function LiveChatWidgetView({
             matchedRule.formTitle,
             matchedRule.prompt,
             600,
+            latestCfg,
           );
         }
       }
@@ -776,7 +788,7 @@ export function LiveChatWidgetView({
         {/* SCREEN 1: WELCOME HERO */}
         {screen === 'welcome' && (
           <div
-            className="flex-1 flex flex-col justify-between p-6 text-white relative"
+            className="flex-1 flex flex-col justify-center gap-6 p-6 text-white relative"
             style={{
               background: `linear-gradient(168deg, ${accent} 0%, #9E97FF 42%, #F3F4FF 78%, #FFFFFF 100%)`,
             }}
@@ -851,14 +863,16 @@ export function LiveChatWidgetView({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setScreen('prechat')}
-                className="w-full py-3 rounded-full text-white text-sm font-bold shadow-md hover:opacity-95 transition-opacity"
-                style={{ backgroundColor: accent }}
-              >
-                Start Conversation
-              </button>
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => setScreen('prechat')}
+                  className="inline-flex items-center justify-center px-8 py-3 rounded-full text-white text-sm font-bold shadow-md hover:opacity-95 transition-opacity"
+                  style={{ backgroundColor: accent }}
+                >
+                  Start Conversation
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -944,7 +958,7 @@ export function LiveChatWidgetView({
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div>
                 <button
                   type="submit"
                   disabled={starting}
@@ -954,9 +968,6 @@ export function LiveChatWidgetView({
                   {starting && <Loader2 className="w-4 h-4 animate-spin" />}
                   Submit
                 </button>
-                <p className="text-[13px] text-center text-slate-600 leading-snug">
-                  আপনার তথ্য ও বার্তা লিখে <span className="font-semibold text-slate-800">Submit</span> বাটনে ক্লিক করুন।
-                </p>
               </div>
             </form>
           </div>

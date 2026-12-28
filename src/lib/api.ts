@@ -617,6 +617,10 @@ export async function saveTelegramConfigToServer(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
+    if (res.status === 404 || res.status === 405) {
+      // Static Vercel deployment: Firestore already saved the admin secret safely
+      return true;
+    }
     const data = await tryParseJson(res);
     return Boolean(res.ok && data?.ok);
   } catch {

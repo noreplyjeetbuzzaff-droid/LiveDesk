@@ -622,7 +622,21 @@ export function AdminLiveChatView({
     }
   };
 
-  const handleAddAutoFormRule = () => {
+  const persistAutoFormDraft = async (next: LiveChatSettings, okMsg: string) => {
+    setDraftSettings(next);
+    setSavingAutoForm(true);
+    try {
+      await saveLiveChatSettings(buildFullSettingsPayload(next));
+      setSettings(next);
+      onNotify(okMsg, 'success');
+    } catch {
+      onNotify('অটো ফর্ম সেটিংস সেভ করা যায়নি।', 'error');
+    } finally {
+      setSavingAutoForm(false);
+    }
+  };
+
+  const handleAddAutoFormRule = async () => {
     const kw = newRuleKeywords.trim();
     if (!kw) {
       onNotify('অন্তত একটি কীওয়ার্ড লিখুন (যেমন: ডিপোজিট, deposit)।', 'error');
@@ -646,31 +660,33 @@ export function AdminLiveChatView({
       prompt: newRulePrompt.trim(),
       enabled: true,
     };
-    setDraftSettings((prev) => ({
-      ...prev,
+    const next: LiveChatSettings = {
+      ...draftSettings,
       autoFormEnabled: true,
-      autoFormRules: [...(prev.autoFormRules || []), newRule],
-    }));
+      autoFormRules: [...existing, newRule],
+    };
     setNewRuleKeywords('');
     setNewRuleFormSlug('');
     setNewRulePrompt('');
-    onNotify('নতুন রুল যুক্ত হয়েছে — কার্যকর করতে "অটো ফর্ম সেটিংস সেভ করুন"।', 'info');
+    await persistAutoFormDraft(next, 'নতুন অটো ফর্ম রুল যোগ ও সেভ হয়েছে!');
   };
 
-  const handleToggleAutoFormRule = (id: string) => {
-    setDraftSettings((prev) => ({
-      ...prev,
-      autoFormRules: (prev.autoFormRules || []).map((r) =>
+  const handleToggleAutoFormRule = async (id: string) => {
+    const next: LiveChatSettings = {
+      ...draftSettings,
+      autoFormRules: (draftSettings.autoFormRules || []).map((r) =>
         r.id === id ? { ...r, enabled: !r.enabled } : r,
       ),
-    }));
+    };
+    await persistAutoFormDraft(next, 'রুলের অবস্থা আপডেট ও সেভ হয়েছে।');
   };
 
-  const handleDeleteAutoFormRule = (id: string) => {
-    setDraftSettings((prev) => ({
-      ...prev,
-      autoFormRules: (prev.autoFormRules || []).filter((r) => r.id !== id),
-    }));
+  const handleDeleteAutoFormRule = async (id: string) => {
+    const next: LiveChatSettings = {
+      ...draftSettings,
+      autoFormRules: (draftSettings.autoFormRules || []).filter((r) => r.id !== id),
+    };
+    await persistAutoFormDraft(next, 'অটো ফর্ম রুল মুছে সেভ করা হয়েছে।');
   };
 
   const accent = settings.primaryColor || '#6366F1';
@@ -730,9 +746,13 @@ export function AdminLiveChatView({
             </div>
             <button
               type="button"
-              onClick={() =>
-                setDraftSettings((p) => ({ ...p, autoFormEnabled: !p.autoFormEnabled }))
-              }
+              onClick={() => {
+                const next = { ...draftSettings, autoFormEnabled: !draftSettings.autoFormEnabled };
+                void persistAutoFormDraft(
+                  next,
+                  next.autoFormEnabled ? 'অটো ফর্ম সেন্ডার চালু ও সেভ হয়েছে!' : 'অটো ফর্ম সেন্ডার বন্ধ ও সেভ হয়েছে।',
+                );
+              }}
               className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors shrink-0 ${
                 draftSettings.autoFormEnabled
                   ? 'bg-emerald-600 text-white'
@@ -753,11 +773,16 @@ export function AdminLiveChatView({
               onChange={(e) => {
                 const slug = e.target.value;
                 const picked = activePublicForms.find((f) => f.slug === slug);
-                setDraftSettings((p) => ({
-                  ...p,
+                const next: LiveChatSettings = {
+                  ...draftSettings,
+                  autoFormEnabled: slug ? true : draftSettings.autoFormEnabled,
                   welcomeAutoFormSlug: slug,
                   welcomeAutoFormTitle: picked ? picked.title || picked.name || picked.slug : '',
-                }));
+                };
+                void persistAutoFormDraft(
+                  next,
+                  slug ? 'ওয়েলকাম অটো ফর্ম সেট ও সেভ হয়েছে!' : 'ওয়েলকাম অটো ফর্ম সরানো হয়েছে।',
+                );
               }}
               className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
             >
@@ -1077,11 +1102,13 @@ export function AdminLiveChatView({
                   />
                   {draftSettings.isOnline ? draftSettings.replyHint || 'Online now' : 'Offline — leave a message'}
                 </p>
-                <div
-                  className="w-full py-1.5 rounded-full text-center text-white text-[10px] font-bold"
-                  style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
-                >
-                  Start Conversation
+                <div className="flex justify-center pt-0.5">
+                  <div
+                    className="inline-flex items-center justify-center px-5 py-1.5 rounded-full text-center text-white text-[10px] font-bold"
+                    style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
+                  >
+                    Start Conversation
+                  </div>
                 </div>
               </div>
             </div>
