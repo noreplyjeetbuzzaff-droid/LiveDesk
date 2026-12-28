@@ -1457,7 +1457,15 @@ function createApp() {
       appendFieldLine(fid, val);
     }
 
+    const defaultAdminUrl = 'https://livedesk-virid.vercel.app/admin24';
+    const rawAdminUrl = String(req.body?.adminUrl || process.env.ADMIN_WEB_URL || process.env.APP_URL || '').trim();
+    const safeAdminUrl =
+      /^https:\/\/[A-Za-z0-9.\-:\/_?=&%#]+$/.test(rawAdminUrl) || /^http:\/\/localhost(:\d+)?\//.test(rawAdminUrl)
+        ? (rawAdminUrl.replace(/\/+$/, '').endsWith('/admin24') ? rawAdminUrl : `${rawAdminUrl.replace(/\/+$/, '')}/admin24`)
+        : defaultAdminUrl;
+
     lines.push('────────────────────');
+    lines.push(`🌐 অ্যাডমিন লিংক: ${safeAdminUrl}`);
     lines.push('✅ অ্যাডমিন প্যানেলে গিয়ে অর্ডার যাচাই ও কনফার্ম করুন।');
 
     try {
@@ -2308,8 +2316,16 @@ function createApp() {
     } else {
       lines.push(text || 'নতুন মেসেজ');
     }
+    const defaultAdminUrl = 'https://livedesk-virid.vercel.app/admin24';
+    const rawAdminUrl = String(req.body?.adminUrl || process.env.ADMIN_WEB_URL || process.env.APP_URL || '').trim();
+    const safeAdminUrl =
+      /^https:\/\/[A-Za-z0-9.\-:\/_?=&%#]+$/.test(rawAdminUrl) || /^http:\/\/localhost(:\d+)?\//.test(rawAdminUrl)
+        ? (rawAdminUrl.replace(/\/+$/, '').endsWith('/admin24') ? rawAdminUrl : `${rawAdminUrl.replace(/\/+$/, '')}/admin24`)
+        : defaultAdminUrl;
+
     lines.push('────────────────────');
     lines.push(`🆔 সেশন: ${sessionId.slice(0, 24)}`);
+    lines.push(`🌐 অ্যাডমিন লিংক: ${safeAdminUrl}`);
     if (telegramPublicForms.length > 0) {
       lines.push('📌 নিচের বাটনে ট্যাপ করে সরাসরি লাইভ চ্যাটে ফর্ম পাঠান।');
     } else {

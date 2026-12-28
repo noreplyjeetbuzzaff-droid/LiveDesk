@@ -42,10 +42,17 @@ export default async function handler(req: any, res: any) {
       return;
     }
 
+    const DEFAULT_ADMIN_URL = 'https://livedesk-virid.vercel.app/admin24';
+    const rawAdminUrl = String(body.adminUrl || process.env.ADMIN_WEB_URL || process.env.APP_URL || '').trim();
+    const safeAdminUrl = /^https:\/\/[A-Za-z0-9.\-:\/_?=&%#]+$/.test(rawAdminUrl) || /^http:\/\/localhost(:\d+)?\//.test(rawAdminUrl)
+      ? (rawAdminUrl.replace(/\/+$/, '').endsWith('/admin24') ? rawAdminUrl : `${rawAdminUrl.replace(/\/+$/, '')}/admin24`)
+      : DEFAULT_ADMIN_URL;
+
     const msg = [
       '✅ Telegram সংযোগ সফল হয়েছে!',
       `📋 ফর্ম: ${formTitle}`,
       `🕒 সময়: ${formatDhakaNow()}`,
+      `🌐 অ্যাডমিন লিংক: ${safeAdminUrl}`,
     ].join('\n');
 
     const controller = new AbortController();

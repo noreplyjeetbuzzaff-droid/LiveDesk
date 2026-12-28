@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  Settings,
   Smile,
   Trash2,
   Upload,
@@ -127,8 +128,9 @@ export function AdminLiveChatView({
   const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<LiveChatMessage | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
 
-  const [rightPanelTab, setRightPanelTab] = useState<'autoform' | 'design' | 'info'>('design');
+  const [rightPanelTab, setRightPanelTab] = useState<'autoform' | 'design' | 'settings'>('autoform');
   const [showMobileRightPanel, setShowMobileRightPanel] = useState(false);
+  const [showInfoPanel, setShowInfoPanel] = useState(false);
 
   const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
   const [draftSettings, setDraftSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
@@ -721,15 +723,15 @@ export function AdminLiveChatView({
         </button>
         <button
           type="button"
-          onClick={() => setRightPanelTab('info')}
+          onClick={() => setRightPanelTab('settings')}
           className={`flex-1 inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
-            rightPanelTab === 'info'
+            rightPanelTab === 'settings'
               ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
               : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
           }`}
         >
-          <Info className="w-3.5 h-3.5" />
-          তথ্য
+          <Settings className="w-3.5 h-3.5" />
+          সেটিংস
         </button>
       </div>
 
@@ -946,100 +948,6 @@ export function AdminLiveChatView({
         </div>
       )}
 
-      {rightPanelTab === 'info' && (
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {!activeSession ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
-              তথ্য দেখতে একটি কনভারসেশন নির্বাচন করুন।
-            </p>
-          ) : (
-            <>
-              <div className="flex items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-                <div className="w-10 h-10 rounded-full bg-[#EDE9FE] text-[#4F46E5] flex items-center justify-center font-bold text-sm shrink-0">
-                  {activeSession.visitorName.trim().charAt(0).toUpperCase() || 'V'}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {activeSession.visitorName}
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {activeSession.visitorContact || 'কোনো নম্বর দেওয়া হয়নি'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">বিষয়</span>
-                  <span className="font-medium text-slate-900 dark:text-slate-100 text-right truncate max-w-[170px]">
-                    {activeSession.topic || 'সাধারণ সাপোর্ট'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">উৎস</span>
-                  <span className="font-medium text-slate-900 dark:text-slate-100 text-right truncate max-w-[170px]">
-                    {activeSession.formTitle}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">শুরু</span>
-                  <span className="font-medium text-slate-900 dark:text-slate-100 tabular-nums">
-                    {formatChatDateLabel(activeSession.createdAt)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">সেশন আইডি</span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(activeSession.id, 'sid', 'সেশন আইডি কপি হয়েছে।')}
-                    className="inline-flex items-center gap-1 font-mono text-[10px] text-[#4F46E5] dark:text-indigo-300 hover:underline truncate max-w-[160px]"
-                  >
-                    <span className="truncate">{activeSession.id.slice(0, 14)}…</span>
-                    {copiedKey === 'sid' ? <Check className="w-3 h-3 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  চ্যাট স্ট্যাটাস পরিবর্তন
-                </p>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['open', 'pending', 'resolved'] as LiveChatStatus[]).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => handleStatusChange(activeSession.id, st)}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
-                        activeSession.status === st
-                          ? st === 'resolved'
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : st === 'pending'
-                            ? 'bg-amber-500 text-white border-amber-500'
-                            : 'bg-[#6366F1] text-white border-[#6366F1]'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {STATUS_LABELS[st]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteId(activeSession.id)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold transition-colors"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  কনভারসেশন ডিলিট করুন
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
       {rightPanelTab === 'design' && (
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
           {/* Exact LiveDesk Welcome Hero Mini Preview */}
@@ -1246,11 +1154,15 @@ export function AdminLiveChatView({
               ডিজাইন সংরক্ষণ করুন
             </button>
           </form>
+        </div>
+      )}
 
+      {rightPanelTab === 'settings' && (
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
           {/* Live Chat Telegram Notification Card */}
           <form
             onSubmit={handleSaveTelegramAlerts}
-            className="pt-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5"
+            className="space-y-2.5"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -1516,7 +1428,7 @@ export function AdminLiveChatView({
             <button
               type="button"
               onClick={() => {
-                setRightPanelTab('design');
+                setRightPanelTab('settings');
                 setShowMobileRightPanel(true);
               }}
               className={`font-semibold hover:underline ${
@@ -1554,7 +1466,7 @@ export function AdminLiveChatView({
               setRightPanelTab('autoform');
               setShowMobileRightPanel(true);
             }}
-            className="xl:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
           >
             <Zap className="w-3.5 h-3.5" />
             অটো ফর্ম
@@ -1565,10 +1477,21 @@ export function AdminLiveChatView({
               setRightPanelTab('design');
               setShowMobileRightPanel(true);
             }}
-            className="xl:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
           >
             <Palette className="w-3.5 h-3.5" />
             ডিজাইন
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRightPanelTab('settings');
+              setShowMobileRightPanel(true);
+            }}
+            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            সেটিংস
           </button>
         </div>
       </div>
@@ -1765,7 +1688,7 @@ export function AdminLiveChatView({
         <section
           className={`${
             mobileShowChat ? 'flex' : 'hidden md:flex'
-          } flex-1 flex-col min-w-0 bg-white dark:bg-[#0F172A]`}
+          } relative flex-1 flex-col min-w-0 bg-white dark:bg-[#0F172A]`}
         >
           {!activeSession ? (
             <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
@@ -1866,14 +1789,16 @@ export function AdminLiveChatView({
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setRightPanelTab('info');
-                      setShowMobileRightPanel(true);
-                    }}
-                    className="xl:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                    onClick={() => setShowInfoPanel((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                      showInfoPanel
+                        ? 'bg-[#EDE9FE] text-[#4F46E5]'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
                     title="ভিজিটর তথ্য"
                   >
                     <Info className="w-4 h-4" />
+                    <span className="hidden sm:inline">তথ্য</span>
                   </button>
                   <button
                     type="button"
@@ -1893,6 +1818,113 @@ export function AdminLiveChatView({
                   </button>
                 </div>
               </div>
+
+              {/* Visitor Info Popover / Drawer opened from Chat Header */}
+              {showInfoPanel && (
+                <div className="absolute top-14 right-0 left-0 sm:left-auto sm:w-80 z-30 border-b sm:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0C1526] shadow-xl rounded-b-xl sm:rounded-bl-xl max-h-[calc(100%-3.5rem)] overflow-y-auto">
+                  <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 dark:border-slate-800">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                      <Info className="w-3.5 h-3.5 text-[#4F46E5]" />
+                      ভিজিটর তথ্য
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowInfoPanel(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700"
+                      aria-label="তথ্য বন্ধ করুন"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    <div className="flex items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                      <div className="w-10 h-10 rounded-full bg-[#EDE9FE] text-[#4F46E5] flex items-center justify-center font-bold text-sm shrink-0">
+                        {activeSession.visitorName.trim().charAt(0).toUpperCase() || 'V'}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {activeSession.visitorName}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {activeSession.visitorContact || 'কোনো নম্বর দেওয়া হয়নি'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">বিষয়</span>
+                        <span className="font-medium text-slate-900 dark:text-slate-100 text-right truncate max-w-[170px]">
+                          {activeSession.topic || 'সাধারণ সাপোর্ট'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">উৎস</span>
+                        <span className="font-medium text-slate-900 dark:text-slate-100 text-right truncate max-w-[170px]">
+                          {activeSession.formTitle}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">শুরু</span>
+                        <span className="font-medium text-slate-900 dark:text-slate-100 tabular-nums">
+                          {formatChatDateLabel(activeSession.createdAt)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">সেশন আইডি</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(activeSession.id, 'sid', 'সেশন আইডি কপি হয়েছে।')}
+                          className="inline-flex items-center gap-1 font-mono text-[10px] text-[#4F46E5] dark:text-indigo-300 hover:underline truncate max-w-[160px]"
+                        >
+                          <span className="truncate">{activeSession.id.slice(0, 14)}…</span>
+                          {copiedKey === 'sid' ? <Check className="w-3 h-3 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                      <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        চ্যাট স্ট্যাটাস পরিবর্তন
+                      </p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['open', 'pending', 'resolved'] as LiveChatStatus[]).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => handleStatusChange(activeSession.id, st)}
+                            className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
+                              activeSession.status === st
+                                ? st === 'resolved'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : st === 'pending'
+                                  ? 'bg-amber-500 text-white border-amber-500'
+                                  : 'bg-[#6366F1] text-white border-[#6366F1]'
+                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {STATUS_LABELS[st]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowInfoPanel(false);
+                          setConfirmDeleteId(activeSession.id);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        কনভারসেশন ডিলিট করুন
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Exact LiveDesk Light Chat Feed */}
               <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 space-y-4 bg-white">
@@ -2318,15 +2350,15 @@ export function AdminLiveChatView({
           )}
         </section>
 
-        {/* Right: Desktop Info & Live Widget Design Panel */}
-        <aside className="hidden xl:flex flex-col w-[320px] border-l border-slate-200 dark:border-slate-800 shrink-0">
+        {/* Right: Desktop Auto Form, Design & Settings Panel */}
+        <aside className="hidden lg:flex flex-col w-[300px] xl:w-[320px] border-l border-slate-200 dark:border-slate-800 shrink-0">
           {renderRightPanelContent()}
         </aside>
       </div>
 
-      {/* Mobile/Tablet Drawer for Design / Visitor Info */}
+      {/* Mobile/Tablet Drawer for Auto Form / Design / Settings */}
       {showMobileRightPanel && (
-        <div className="fixed inset-0 z-50 xl:hidden flex justify-end">
+        <div className="fixed inset-0 z-50 lg:hidden flex justify-end">
           <div
             className="fixed inset-0 bg-slate-950/50"
             onClick={() => setShowMobileRightPanel(false)}
@@ -2338,7 +2370,7 @@ export function AdminLiveChatView({
                   ? 'অটো ফর্ম সেন্ডার'
                   : rightPanelTab === 'design'
                   ? 'উইজেট ডিজাইন'
-                  : 'ভিজিটর তথ্য'}
+                  : 'সেটিংস'}
               </span>
               <button
                 type="button"

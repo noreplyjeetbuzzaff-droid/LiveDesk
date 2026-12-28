@@ -7,7 +7,6 @@ import {
   EyeOff,
   FileText,
   Loader2,
-  Maximize2,
   RefreshCw,
   Upload,
   X,
@@ -45,7 +44,6 @@ interface InlineChatFormCardProps {
   promptText?: string;
   accentColor?: string;
   currentUser?: { uid: string; email?: string | null } | null;
-  onExpandFullScreen?: (slug: string, title: string) => void;
   onSubmitted?: (uidValue: string, formTitle: string) => void;
 }
 
@@ -55,7 +53,6 @@ export function InlineChatFormCard({
   promptText,
   accentColor = '#6366F1',
   currentUser = null,
-  onExpandFullScreen,
   onSubmitted,
 }: InlineChatFormCardProps) {
   const [loading, setLoading] = useState(true);
@@ -352,18 +349,9 @@ export function InlineChatFormCard({
         <p className="text-xs font-bold text-amber-800">{fallbackTitle}</p>
         <p className="text-[11px] text-amber-700">
           {loadReason === 'auth_required'
-            ? 'এই ফর্মটি পূরণ করতে সাইন ইন প্রয়োজন। বড় স্ক্রিনে খুলুন।'
+            ? 'এই ফর্মটি পূরণ করতে সাইন ইন প্রয়োজন।'
             : 'এই ফর্মটি বর্তমানে বন্ধ আছে অথবা পাওয়া যায়নি।'}
         </p>
-        {onExpandFullScreen && (
-          <button
-            type="button"
-            onClick={() => onExpandFullScreen(formSlug, fallbackTitle)}
-            className="text-[11px] font-semibold text-[#4F46E5] hover:underline"
-          >
-            বড় স্ক্রিনে দেখুন
-          </button>
-        )}
       </div>
     );
   }
@@ -434,16 +422,6 @@ export function InlineChatFormCard({
             )}
           </div>
         </div>
-        {onExpandFullScreen && (
-          <button
-            type="button"
-            onClick={() => onExpandFullScreen(formSlug, form.title)}
-            className="p-1 rounded hover:bg-white/20 text-white shrink-0"
-            title="বড় স্ক্রিনে খুলুন"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-        )}
       </div>
 
       {/* Interactive Fields Right Inside Chat */}

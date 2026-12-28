@@ -678,11 +678,15 @@ export async function testTelegramNotification(params: {
   if (!TELEGRAM_CHAT_ID_RE.test(chatId)) {
     return { ok: false, error: 'সঠিক Telegram Chat ID লিখুন।' };
   }
+  const adminUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin.replace(/\/+$/, '')}/admin24`
+      : 'https://livedesk-virid.vercel.app/admin24';
   try {
     const res = await fetch('/api/telegram/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ botToken: token, chatId, formTitle: params.formTitle }),
+      body: JSON.stringify({ botToken: token, chatId, formTitle: params.formTitle, adminUrl }),
     });
     const data = await tryParseJson(res);
     if (data && typeof data.ok === 'boolean') {
@@ -698,7 +702,7 @@ export async function testTelegramNotification(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: `✅ Telegram সংযোগ সফল হয়েছে!\n📋 ফর্ম: ${params.formTitle}\n🕒 সময়: ${formatDhakaDateTime(new Date())}`,
+        text: `✅ Telegram সংযোগ সফল হয়েছে!\n📋 ফর্ম: ${params.formTitle}\n🕒 সময়: ${formatDhakaDateTime(new Date())}\n🌐 অ্যাডমিন লিংক: ${adminUrl}`,
         disable_web_page_preview: true,
       }),
     });
@@ -720,12 +724,16 @@ export async function triggerTelegramOrderAlert(params: {
   fieldLabels: Record<string, string>;
   fields: Array<{ id: string; label?: string; type?: string }>;
 }): Promise<{ ok: boolean; sent?: boolean; skipped?: boolean }> {
+  const adminUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin.replace(/\/+$/, '')}/admin24`
+      : 'https://livedesk-virid.vercel.app/admin24';
   try {
     const res = await fetch('/api/telegram/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
-      body: JSON.stringify(params),
+      body: JSON.stringify({ ...params, adminUrl }),
     });
     const data = await tryParseJson(res);
     if (res.ok && data) {
@@ -768,12 +776,16 @@ export async function triggerLiveChatTelegramAlert(params: {
   messageType?: string;
   isNewChat?: boolean;
 }): Promise<{ ok: boolean; sent?: boolean; skipped?: boolean }> {
+  const adminUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin.replace(/\/+$/, '')}/admin24`
+      : 'https://livedesk-virid.vercel.app/admin24';
   try {
     const res = await fetch('/api/livechat/telegram/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
-      body: JSON.stringify(params),
+      body: JSON.stringify({ ...params, adminUrl }),
     });
     const data = await tryParseJson(res);
     if (res.ok && data) {

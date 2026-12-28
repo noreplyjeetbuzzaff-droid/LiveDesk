@@ -47,7 +47,6 @@ import type {
   LiveChatSettings,
 } from '../types/form';
 import { InlineChatFormCard } from './InlineChatFormCard';
-import { PublicFormView } from './PublicFormView';
 
 interface LiveChatWidgetViewProps {
   scopeKey?: string;
@@ -230,8 +229,6 @@ export function LiveChatWidgetView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeButtons, setActiveButtons] = useState<QuickBtn[] | null>(null);
   const [buttonsForMessageId, setButtonsForMessageId] = useState<string | null>(null);
-  const [openFormSlug, setOpenFormSlug] = useState<string | null>(null);
-  const [openFormTitle, setOpenFormTitle] = useState<string>('');
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [closingChat, setClosingChat] = useState(false);
   const [inactivityRemainingSec, setInactivityRemainingSec] = useState<number | null>(null);
@@ -1116,10 +1113,6 @@ export function LiveChatWidgetView({
                               promptText={msg.text}
                               accentColor={accent}
                               currentUser={currentUser}
-                              onExpandFullScreen={(slug, title) => {
-                                setOpenFormSlug(slug);
-                                setOpenFormTitle(title);
-                              }}
                               onSubmitted={async (uidValue, fTitle) => {
                                 if (!sessionId) return;
                                 resetVisitorActivity();
@@ -1402,42 +1395,6 @@ export function LiveChatWidgetView({
                 ক্লোজ করুন
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Embedded Full-Screen Public Form Overlay for Admin-Sent Form Links */}
-      {openFormSlug && (
-        <div className="fixed inset-0 z-50 bg-white flex flex-col">
-          <div className="h-12 px-3 sm:px-5 border-b border-slate-200 bg-white flex items-center justify-between gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setOpenFormSlug(null)}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4F46E5] hover:text-[#4338CA]"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              চ্যাটে ফিরুন
-            </button>
-            <span className="text-xs font-bold text-slate-900 truncate">
-              {openFormTitle}
-            </span>
-            <button
-              type="button"
-              onClick={() => setOpenFormSlug(null)}
-              className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
-              aria-label="বন্ধ করুন"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto">
-            <PublicFormView
-              slug={openFormSlug}
-              currentUser={currentUser}
-              darkMode={darkMode}
-              onToggleTheme={onToggleTheme || (() => {})}
-              onSignIn={onSignIn || (async () => {})}
-            />
           </div>
         </div>
       )}

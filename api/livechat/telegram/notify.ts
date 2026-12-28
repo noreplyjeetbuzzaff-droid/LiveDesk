@@ -50,6 +50,12 @@ export default async function handler(req: any, res: any) {
     const isNewChat = Boolean(body.isNewChat) || messageType === 'new_chat';
     const text = String(body.text || '').trim().slice(0, 1500);
 
+    const DEFAULT_ADMIN_URL = 'https://livedesk-virid.vercel.app/admin24';
+    const rawAdminUrl = String(body.adminUrl || process.env.ADMIN_WEB_URL || process.env.APP_URL || '').trim();
+    const safeAdminUrl = /^https:\/\/[A-Za-z0-9.\-:\/_?=&%#]+$/.test(rawAdminUrl) || /^http:\/\/localhost(:\d+)?\//.test(rawAdminUrl)
+      ? (rawAdminUrl.replace(/\/+$/, '').endsWith('/admin24') ? rawAdminUrl : `${rawAdminUrl.replace(/\/+$/, '')}/admin24`)
+      : DEFAULT_ADMIN_URL;
+
     const lines: string[] = [
       isNewChat ? '💬 নতুন লাইভ চ্যাট শুরু হয়েছে!' : '📩 লাইভ চ্যাটে নতুন মেসেজ!',
       `👤 নাম: ${visitorName}`,
@@ -63,6 +69,7 @@ export default async function handler(req: any, res: any) {
     else lines.push(text || 'নতুন মেসেজ');
     lines.push('────────────────────');
     lines.push(`🆔 সেশন: ${sessionId.slice(0, 24)}`);
+    lines.push(`🌐 অ্যাডমিন লিংক: ${safeAdminUrl}`);
     lines.push('✅ অ্যাডমিন প্যানেলের লাইভ চ্যাট থেকে উত্তর দিন।');
 
     const controller = new AbortController();
