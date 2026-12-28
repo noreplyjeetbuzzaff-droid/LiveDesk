@@ -491,13 +491,15 @@ export async function updateLiveChatStatus(sessionId: string, status: LiveChatSt
 
 export async function closeLiveChatSession(
   sessionId: string,
-  closedBy: 'admin' | 'visitor',
+  closedBy: 'admin' | 'visitor' | 'timeout',
   senderName: string,
 ): Promise<void> {
   const path = `liveChats/${sessionId}`;
   const noticeText =
     closedBy === 'admin'
       ? 'সাপোর্ট এজেন্ট এই চ্যাটটি ক্লোজ করেছেন।'
+      : closedBy === 'timeout'
+      ? 'দীর্ঘ ১০ মিনিট কোনো উত্তর না পাওয়ায় চ্যাটটি স্বয়ংক্রিয়ভাবে বন্ধ করা হয়েছে।'
       : 'কাস্টমার এই চ্যাটটি ক্লোজ করেছেন।';
   const msgId = generateMessageId();
   try {

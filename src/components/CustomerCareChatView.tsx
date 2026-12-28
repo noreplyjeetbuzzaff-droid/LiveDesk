@@ -35,6 +35,7 @@ import type {
   SubmissionFieldValue,
 } from '../types/form';
 import { InlineChatFormCard } from './InlineChatFormCard';
+import { VerificationProgressBar } from './VerificationProgressBar';
 
 interface CustomerCareChatViewProps {
   form: DynamicForm;
@@ -79,9 +80,19 @@ interface ChatMessage {
   ticketUid?: string;
   formSlug?: string;
   formTitle?: string;
+  isSystemNotice?: boolean;
 }
 
 const QUICK_EMOJIS = ['😊', '👍', '🙏', '✅', '❤️', '🎉', '🔒', '📱'];
+const INACTIVITY_CLOSE_MS = 10 * 60 * 1000;
+const INACTIVITY_WARN_MS = 2 * 60 * 1000;
+
+function formatCountdownMmSs(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
 
 function buildAgentNode(brand: string, nodeId: ChatNodeId): Omit<ChatMessage, 'id' | 'sender'> {
   switch (nodeId) {
@@ -270,12 +281,20 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
   const [submittedUid, setSubmittedUid] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [chatClosed, setChatClosed] = useState(false);
+  const [inactivityRemainingSec, setInactivityRemainingSec] = useState<number | null>(null);
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const idCounterRef = useRef(1);
   const chatSessionIdRef = useRef<string>(`formchat_${Date.now()}_${generateSafeSlug(8)}`);
   const handledTgCmdsRef = useRef<Set<string>>(new Set());
+  const lastUserActivityRef = useRef<number>(Date.now());
+
+  const resetUserActivity = () => {
+    lastUserActivityRef.current = Date.now();
+    setInactivityRemainingSec(null);
+  };
 
   const nextId = () => `m_${idCounterRef.current++}`;
 
@@ -346,6 +365,53 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     };
   }, [step, brand, prechatContact, selectedTopic]);
 
+  // Auto-close Customer Care Chat if user does not reply for 10 minutes
+  useEffect(() => {
+    if (step !== 'chat' || chatClosed) {
+      setInactivityRemainingSec(null);
+      return;
+    }
+
+    const checkIdle = () => {
+      const remaining = INACTIVITY_CLOSE_MS - (Date.now() - lastUserActivityRef.current);
+      if (remaining <= 0) {
+        setInactivityRemainingSec(null);
+        setChatClosed(true);
+        const noticeText =
+          'দীর্ঘ ১০ মিনিট কোনো উত্তর না পাওয়ায় চ্যাটটি স্বয়ংক্রিয়ভাবে বন্ধ করা হয়েছে।';
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: nextId(),
+            sender: 'agent',
+            text: noticeText,
+            isSystemNotice: true,
+          },
+        ]);
+        logLiveChatSmsToSheet({
+          sessionId: chatSessionIdRef.current,
+          sender: 'system',
+          senderName: `${brand} Live Agent`,
+          visitorContact: prechatContact.trim(),
+          topic: selectedTopic,
+          messageType: 'timeout',
+          text: noticeText,
+        }).catch(() => {});
+      } else if (remaining <= INACTIVITY_WARN_MS) {
+        setInactivityRemainingSec(Math.ceil(remaining / 1000));
+      } else {
+        setInactivityRemainingSec(null);
+      }
+    };
+
+    const timer = window.setInterval(checkIdle, 1000);
+    document.addEventListener('visibilitychange', checkIdle);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkIdle);
+    };
+  }, [step, chatClosed, brand, prechatContact, selectedTopic]);
+
   const queueAgentReply = (nodeId: ChatNodeId, delayMs = 450) => {
     setTyping(true);
     window.setTimeout(() => {
@@ -385,6 +451,8 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     setTyping(false);
     setSubmittedUid(null);
     setSubmitError(null);
+    setChatClosed(false);
+    resetUserActivity();
     handledTgCmdsRef.current.clear();
     chatSessionIdRef.current = `formchat_${Date.now()}_${generateSafeSlug(8)}`;
   };
@@ -402,6 +470,8 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       return;
     }
     setPrechatError(null);
+    setChatClosed(false);
+    resetUserActivity();
     setStep('chat');
     setMessages([
       {
@@ -432,7 +502,8 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
   };
 
   const handleQuickButtonClick = (btn: QuickButton) => {
-    if (typing) return;
+    if (typing || chatClosed) return;
+    resetUserActivity();
     if (btn.action === 'submit_ticket') {
       handleSubmitTicket();
       return;
@@ -480,6 +551,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       return;
     }
     setSubmitError(null);
+    resetUserActivity();
     const previewDataUrl = await compressImageToDataUrl(file);
     setPendingImage({
       __kind: 'file',
@@ -492,8 +564,10 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
 
   const handleSendMessage = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (chatClosed) return;
     const txt = composerText.trim();
     if (!txt && !pendingImage) return;
+    resetUserActivity();
 
     setMessages((prev) => [
       ...prev,
@@ -912,7 +986,13 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
               </div>
 
               {messages.map((msg) =>
-                msg.sender === 'user' ? (
+                msg.isSystemNotice ? (
+                  <div key={msg.id} className="text-center py-1">
+                    <span className="inline-block px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
+                      {msg.text}
+                    </span>
+                  </div>
+                ) : msg.sender === 'user' ? (
                   <div key={msg.id} className="flex justify-end">
                     <div className="max-w-[82%] rounded-2xl rounded-tr-sm bg-[#ECEBFF] px-3.5 py-2.5 text-[13px] text-slate-900 leading-relaxed space-y-2 shadow-[0_1px_2px_rgba(99,102,241,0.08)]">
                       {msg.image?.previewDataUrl && (
@@ -954,6 +1034,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
                             accentColor={accent}
                             currentUser={currentUser}
                             onSubmitted={(uidVal, submittedTitle) => {
+                              resetUserActivity();
                               const confirmText = `✅ "${submittedTitle}" ফর্মটি সফলভাবে সাবমিট হয়েছে! (আইডি: ${uidVal})`;
                               setMessages((prev) => [
                                 ...prev,
@@ -988,23 +1069,28 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
                       )}
 
                       {msg.ticketUid && (
-                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span className="text-[11px] font-mono font-bold">
-                            {msg.ticketUid}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(msg.ticketUid || '', msg.ticketUid || '')}
-                            className="p-0.5 text-emerald-700 hover:text-emerald-900"
-                            title="কপি করুন"
-                          >
-                            {copiedId === msg.ticketUid ? (
-                              <Check className="w-3.5 h-3.5" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
+                        <div className="space-y-2 pt-0.5">
+                          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span className="text-[11px] font-mono font-bold">
+                              {msg.ticketUid}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(msg.ticketUid || '', msg.ticketUid || '')}
+                              className="p-0.5 text-emerald-700 hover:text-emerald-900"
+                              title="কপি করুন"
+                            >
+                              {copiedId === msg.ticketUid ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <div className="max-w-[300px]">
+                            <VerificationProgressBar status="pending" compact />
+                          </div>
                         </div>
                       )}
 
@@ -1147,60 +1233,95 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
               </div>
             )}
 
-            {/* Bottom Composer matching LiveDesk screenshots */}
-            <form
-              onSubmit={handleSendMessage}
-              className="px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] bg-white border-t border-slate-100 shrink-0"
-            >
-              <div className="flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white pl-3 pr-1.5 py-1.5 focus-within:border-indigo-400">
-                <input
-                  type="text"
-                  value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
-                  placeholder="Type a message"
-                  className="flex-1 min-w-0 text-[13px] bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                />
+            {/* Inactivity Warning Bar */}
+            {inactivityRemainingSec !== null && !chatClosed && (
+              <div className="px-3.5 py-1.5 bg-amber-50 text-amber-800 text-[11px] font-medium border-t border-amber-200 flex items-center justify-between gap-2 shrink-0">
+                <span>
+                  আর <span className="font-mono font-bold tabular-nums">{formatCountdownMmSs(inactivityRemainingSec)}</span> মিনিটের মধ্যে উত্তর না দিলে চ্যাটটি বন্ধ হবে।
+                </span>
                 <button
                   type="button"
-                  onClick={() => setShowEmoji((v) => !v)}
-                  aria-label="ইমোজি"
-                  className="p-1.5 text-slate-500 hover:text-indigo-600 shrink-0"
+                  onClick={resetUserActivity}
+                  className="px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-semibold shrink-0 hover:bg-amber-700"
                 >
-                  <Smile className="w-4 h-4" />
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  onChange={(e) => {
-                    handlePickImage(e.target.files?.[0] || null);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  aria-label="স্ক্রিনশট আপলোড"
-                  title="স্ক্রিনশট আপলোড করুন"
-                  className="p-1.5 text-slate-500 hover:text-indigo-600 shrink-0"
-                >
-                  <Upload className="w-4 h-4" />
-                </button>
-                <button
-                  type="submit"
-                  aria-label="মেসেজ পাঠান"
-                  disabled={!composerText.trim() && !pendingImage}
-                  style={{
-                    backgroundColor:
-                      composerText.trim() || pendingImage ? accent : '#C4C6FF',
-                  }}
-                  className="w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0 transition-colors disabled:opacity-90"
-                >
-                  <Send className="w-3.5 h-3.5" />
+                  চালু রাখুন
                 </button>
               </div>
-            </form>
+            )}
+
+            {/* Bottom Composer matching LiveDesk screenshots */}
+            {chatClosed ? (
+              <div className="px-4 pt-3 pb-[max(14px,env(safe-area-inset-bottom))] bg-slate-50 border-t border-slate-200 text-center space-y-2 shrink-0">
+                <p className="text-xs font-semibold text-slate-700">
+                  ১০ মিনিট নিষ্ক্রিয় থাকায় চ্যাটটি বন্ধ করা হয়েছে।
+                </p>
+                <button
+                  type="button"
+                  onClick={handleResetChat}
+                  style={{ backgroundColor: accent }}
+                  className="w-full py-2.5 rounded-full text-white text-xs font-bold shadow-sm hover:opacity-95 transition-opacity"
+                >
+                  নতুন চ্যাট শুরু করুন
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSendMessage}
+                className="px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] bg-white border-t border-slate-100 shrink-0"
+              >
+                <div className="flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white pl-3 pr-1.5 py-1.5 focus-within:border-indigo-400">
+                  <input
+                    type="text"
+                    value={composerText}
+                    onChange={(e) => {
+                      setComposerText(e.target.value);
+                      resetUserActivity();
+                    }}
+                    placeholder="Type a message"
+                    className="flex-1 min-w-0 text-[13px] bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEmoji((v) => !v)}
+                    aria-label="ইমোজি"
+                    className="p-1.5 text-slate-500 hover:text-indigo-600 shrink-0"
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      handlePickImage(e.target.files?.[0] || null);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label="স্ক্রিনশট আপলোড"
+                    title="স্ক্রিনশট আপলোড করুন"
+                    className="p-1.5 text-slate-500 hover:text-indigo-600 shrink-0"
+                  >
+                    <Upload className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="submit"
+                    aria-label="মেসেজ পাঠান"
+                    disabled={!composerText.trim() && !pendingImage}
+                    style={{
+                      backgroundColor:
+                        composerText.trim() || pendingImage ? accent : '#C4C6FF',
+                    }}
+                    className="w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0 transition-colors disabled:opacity-90"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         )}
       </div>

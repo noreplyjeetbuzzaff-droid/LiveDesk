@@ -19,6 +19,7 @@ import {
   validateSubmissionOnServer,
 } from '../lib/api';
 import {
+  lookupOrderStatusByUid,
   resolvePublicFormBySlug,
   savePublicSubmission,
 } from '../lib/firestoreService';
@@ -32,7 +33,9 @@ import type {
   FileAttachmentMeta,
   FormField,
   SubmissionFieldValue,
+  SubmissionStatus,
 } from '../types/form';
+import { VerificationProgressBar } from './VerificationProgressBar';
 
 interface InlineChatFormCardProps {
   formSlug: string;
@@ -69,9 +72,31 @@ export function InlineChatFormCard({
     uidValue: string;
     dateTime: string;
     message: string;
+    status: SubmissionStatus;
   } | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
   const [idempotencyKey] = useState(() => `idk_${Date.now()}_${generateSafeSlug(10)}`);
+
+  // Lightly check admin verification status every 20s while receipt is still pending
+  useEffect(() => {
+    if (!submittedReceipt || submittedReceipt.status !== 'pending') return;
+    let alive = true;
+    const checkStatus = async () => {
+      try {
+        const info = await lookupOrderStatusByUid(submittedReceipt.uidValue);
+        if (alive && info && info.status !== submittedReceipt.status) {
+          setSubmittedReceipt((prev) => (prev ? { ...prev, status: info.status } : prev));
+        }
+      } catch {
+        // non-fatal status check
+      }
+    };
+    const timer = window.setInterval(checkStatus, 20000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [submittedReceipt]);
 
   const fetchUidForField = useCallback(async (targetForm: DynamicForm, field: FormField) => {
     setUidLoading((prev) => ({ ...prev, [field.id]: true }));
@@ -255,6 +280,7 @@ export function InlineChatFormCard({
         uidValue: finalUid,
         dateTime: saved.displayDateTime,
         message: form.design.successMessage || 'আপনার ফর্মটি সফলভাবে সাবমিট হয়েছে!',
+        status: 'pending',
       });
       if (onSubmitted) {
         onSubmitted(finalUid, form.title);
@@ -317,6 +343,8 @@ export function InlineChatFormCard({
             </p>
           </div>
         </div>
+        <VerificationProgressBar status={submittedReceipt.status} compact />
+
         <div className="rounded-lg bg-white border border-emerald-200 px-2.5 py-2 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[10px] text-slate-500">অর্ডার / টিকিট আইডি</p>

@@ -20,6 +20,7 @@ import {
   validateSubmissionOnServer,
 } from '../lib/api';
 import {
+  lookupOrderStatusByUid,
   resolvePublicFormBySlug,
   savePublicSubmission,
 } from '../lib/firestoreService';
@@ -29,6 +30,7 @@ import type {
   FileAttachmentMeta,
   FormField,
   SubmissionFieldValue,
+  SubmissionStatus,
 } from '../types/form';
 import { CustomerCareChatView } from './CustomerCareChatView';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -36,6 +38,7 @@ import { OrderSearchCard } from './OrderSearchCard';
 import { PortalHeaderBanner } from './PortalHeaderBanner';
 import { Submit3DModal, type SubmitStage } from './Submit3DModal';
 import { Upgrading3DScene } from './Upgrading3DScene';
+import { VerificationProgressBar } from './VerificationProgressBar';
 
 interface PublicFormViewProps {
   slug: string;
@@ -96,8 +99,30 @@ export function PublicFormView({
     uidValue: string;
     dateTime: string;
     message: string;
+    status: SubmissionStatus;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Periodically check admin verification status every 20s while still pending
+  useEffect(() => {
+    if (!submittedReceipt || submittedReceipt.status !== 'pending') return;
+    let alive = true;
+    const checkStatus = async () => {
+      try {
+        const info = await lookupOrderStatusByUid(submittedReceipt.uidValue);
+        if (alive && info && info.status !== submittedReceipt.status) {
+          setSubmittedReceipt((prev) => (prev ? { ...prev, status: info.status } : prev));
+        }
+      } catch {
+        // non-fatal status check
+      }
+    };
+    const timer = window.setInterval(checkStatus, 20000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [submittedReceipt]);
 
   const fetchUidForField = useCallback(async (targetForm: DynamicForm, field: FormField) => {
     setUidLoading((prev) => ({ ...prev, [field.id]: true }));
@@ -344,6 +369,7 @@ export function PublicFormView({
         uidValue: finalUidValue || saved.id,
         dateTime: serverCheck.displayDateTime,
         message: isLegacyCopy ? 'তথ্য যাচাই চলছে, অনুগ্রহ করে অপেক্ষা করুন।' : rawMsg,
+        status: 'pending',
       });
     } catch (err: any) {
       console.error('Public submission error:', err);
@@ -471,7 +497,11 @@ export function PublicFormView({
                   </p>
                 </div>
 
-                <div className="max-w-sm mx-auto rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div className="w-full max-w-md mx-auto">
+                  <VerificationProgressBar status={submittedReceipt.status} />
+                </div>
+
+                <div className="w-full max-w-sm mx-auto rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
                   <p className="text-[10px] text-slate-500">
                     আপনার ইউনিক আইডি / অর্ডার নম্বর
                   </p>

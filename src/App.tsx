@@ -126,6 +126,44 @@ const NAV_ITEMS: Array<{
   { id: 'settings', label: 'সেটিংস', icon: Settings },
 ];
 
+const ADMIN_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+const ADMIN_IDLE_WARN_MS = 2 * 60 * 1000;
+const ADMIN_LAST_ACTIVE_KEY = 'formflow_admin_last_active';
+
+function formatCountdownMmSs(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function readAdminLastActive(): number | null {
+  try {
+    const raw = localStorage.getItem(ADMIN_LAST_ACTIVE_KEY);
+    if (!raw) return null;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeAdminLastActive(ts: number): void {
+  try {
+    localStorage.setItem(ADMIN_LAST_ACTIVE_KEY, String(ts));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearAdminLastActive(): void {
+  try {
+    localStorage.removeItem(ADMIN_LAST_ACTIVE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -146,6 +184,10 @@ export default function App() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [showRedirectOption, setShowRedirectOption] = useState<boolean>(false);
+  const [sessionRemainingSec, setSessionRemainingSec] = useState<number | null>(null);
+  const lastActiveRef = useRef<number>(Date.now());
+  const lastActiveWriteRef = useRef<number>(0);
+  const autoLoggingOutRef = useRef<boolean>(false);
 
   const [nav, setNav] = useState<AdminNavSection>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -434,6 +476,10 @@ export default function App() {
     setShowRedirectOption(false);
     try {
       const res = await googleSignIn();
+      writeAdminLastActive(Date.now());
+      lastActiveRef.current = Date.now();
+      autoLoggingOutRef.current = false;
+      setSessionRemainingSec(null);
       setUser(res.user);
       setHasGoogleToken(Boolean(res.accessToken));
       if (res.accessToken) {
@@ -466,14 +512,109 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async (reasonNotice?: string) => {
+    clearAdminLastActive();
+    setSessionRemainingSec(null);
     await logout();
     setUser(null);
     setHasGoogleToken(false);
     setIsAdminUser(false);
     setBuilderForm(null);
     setNav('overview');
-  };
+    if (reasonNotice) {
+      setAuthNotice(reasonNotice);
+    }
+  }, []);
+
+  const keepAdminSessionAlive = useCallback(() => {
+    const now = Date.now();
+    lastActiveRef.current = now;
+    lastActiveWriteRef.current = now;
+    writeAdminLastActive(now);
+    setSessionRemainingSec(null);
+  }, []);
+
+  // Auto-logout Admin if inactive for 20 minutes (persisted across reloads & tabs)
+  useEffect(() => {
+    if (!isAdminRoute || !isAdminUser || !user) {
+      setSessionRemainingSec(null);
+      return;
+    }
+
+    autoLoggingOutRef.current = false;
+    const stored = readAdminLastActive();
+    if (stored && Date.now() - stored >= ADMIN_IDLE_TIMEOUT_MS) {
+      autoLoggingOutRef.current = true;
+      handleLogout('নিরাপত্তার কারণে ২০ মিনিট নিষ্ক্রিয় থাকায় আপনাকে স্বয়ংক্রিয়ভাবে লগআউট করা হয়েছে।');
+      return;
+    }
+
+    const seedTs = stored || Date.now();
+    lastActiveRef.current = seedTs;
+    if (!stored) writeAdminLastActive(seedTs);
+
+    const recordActivity = () => {
+      if (autoLoggingOutRef.current) return;
+      const now = Date.now();
+      lastActiveRef.current = now;
+      setSessionRemainingSec((prev) => (prev !== null ? null : prev));
+      if (now - lastActiveWriteRef.current >= 10000) {
+        lastActiveWriteRef.current = now;
+        writeAdminLastActive(now);
+      }
+    };
+
+    const checkTimeout = () => {
+      if (autoLoggingOutRef.current) return;
+      const latestStored = readAdminLastActive();
+      const effectiveLast = latestStored
+        ? Math.max(lastActiveRef.current, latestStored)
+        : lastActiveRef.current;
+      const remaining = ADMIN_IDLE_TIMEOUT_MS - (Date.now() - effectiveLast);
+      if (remaining <= 0) {
+        autoLoggingOutRef.current = true;
+        handleLogout('নিরাপত্তার কারণে ২০ মিনিট নিষ্ক্রিয় থাকায় আপনাকে স্বয়ংক্রিয়ভাবে লগআউট করা হয়েছে।');
+      } else if (remaining <= ADMIN_IDLE_WARN_MS) {
+        setSessionRemainingSec(Math.ceil(remaining / 1000));
+      } else {
+        setSessionRemainingSec((prev) => (prev !== null ? null : prev));
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === ADMIN_LAST_ACTIVE_KEY && e.newValue) {
+        const parsed = Number(e.newValue);
+        if (Number.isFinite(parsed) && parsed > lastActiveRef.current) {
+          lastActiveRef.current = parsed;
+          setSessionRemainingSec(null);
+        }
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'mousemove',
+      'scroll',
+      'touchstart',
+      'click',
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, recordActivity, { passive: true });
+    }
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', checkTimeout);
+    const timer = window.setInterval(checkTimeout, 1000);
+
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, recordActivity);
+      }
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', checkTimeout);
+      window.clearInterval(timer);
+    };
+  }, [isAdminRoute, isAdminUser, user, handleLogout]);
 
   const orderCountsByForm = useMemo(() => {
     const map: Record<string, number> = {};
@@ -1217,7 +1358,7 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => handleLogout()}
             className="px-5 py-2.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm font-medium"
           >
             লগআউট করুন
@@ -1353,7 +1494,7 @@ export default function App() {
           </div>
           <button
             type="button"
-            onClick={handleLogout}
+            onClick={() => handleLogout()}
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -1497,6 +1638,28 @@ export default function App() {
 
         {/* Active View Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 print:p-0 max-w-[1440px] w-full mx-auto">
+          {sessionRemainingSec !== null && (
+            <div
+              role="alert"
+              className="print:hidden mb-4 px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-700/70 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <span className="font-medium">
+                নিরাপত্তা সতর্কতা: আর{' '}
+                <span className="font-mono font-bold tabular-nums">
+                  {formatCountdownMmSs(sessionRemainingSec)}
+                </span>{' '}
+                মিনিটের মধ্যে কোনো কাজ না করলে অ্যাডমিন সেশন স্বয়ংক্রিয়ভাবে লগআউট হয়ে যাবে।
+              </span>
+              <button
+                type="button"
+                onClick={keepAdminSessionAlive}
+                className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold shrink-0"
+              >
+                সেশন সচল রাখুন
+              </button>
+            </div>
+          )}
+
           {nav === 'overview' && (
             <OverviewView
               forms={forms}
@@ -1610,7 +1773,7 @@ export default function App() {
               darkMode={darkMode}
               onToggleTheme={() => setDarkMode((v) => !v)}
               onSaveSettings={handleSaveSettings}
-              onLogout={handleLogout}
+              onLogout={() => handleLogout()}
             />
           )}
         </main>

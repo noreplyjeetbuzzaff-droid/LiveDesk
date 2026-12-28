@@ -85,6 +85,15 @@ interface QuickBtn {
 }
 
 const EMOJI_LIST = ['👋', '😊', '🙏', '✅', '👍', '❤️', '🔥', '🎉', '😢', '⚠️', '📌', '📸'];
+const INACTIVITY_CLOSE_MS = 10 * 60 * 1000;
+const INACTIVITY_WARN_MS = 2 * 60 * 1000;
+
+function formatCountdownMmSs(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
 
 function getMenuReply(brand: string, node: QuickNodeId): { text: string; buttons?: QuickBtn[] } {
   switch (node) {
@@ -223,6 +232,7 @@ export function LiveChatWidgetView({
   const [openFormTitle, setOpenFormTitle] = useState<string>('');
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [closingChat, setClosingChat] = useState(false);
+  const [inactivityRemainingSec, setInactivityRemainingSec] = useState<number | null>(null);
 
   // Pick 3 random agent portraits whenever the widget opens
   const welcomeAvatars = useMemo(() => pickRandomAgentAvatars(3), []);
@@ -237,6 +247,13 @@ export function LiveChatWidgetView({
   const lastTypingSentRef = useRef(false);
   const autoSentAtRef = useRef<Record<string, number>>({});
   const handledTgCmdsRef = useRef<Set<string>>(new Set());
+  const lastVisitorActivityRef = useRef<number>(Date.now());
+  const autoClosingRef = useRef<boolean>(false);
+
+  const resetVisitorActivity = () => {
+    lastVisitorActivityRef.current = Date.now();
+    setInactivityRemainingSec(null);
+  };
 
   // Load branding config
   useEffect(() => {
@@ -331,6 +348,76 @@ export function LiveChatWidgetView({
       window.clearInterval(timer);
     };
   }, [sessionId, screen, sessionData?.status, settings.agentLabel, settings.brandTitle]);
+
+  // Reset inactivity timer whenever a chat session becomes active
+  useEffect(() => {
+    if (sessionId && screen === 'chat' && sessionData?.status !== 'resolved') {
+      autoClosingRef.current = false;
+      lastVisitorActivityRef.current = Date.now();
+      setInactivityRemainingSec(null);
+    }
+  }, [sessionId, screen]);
+
+  // Auto-close live chat if visitor does not reply for 10 minutes
+  useEffect(() => {
+    if (!sessionId || screen !== 'chat' || sessionData?.status === 'resolved') {
+      setInactivityRemainingSec(null);
+      return;
+    }
+
+    const checkIdle = () => {
+      const elapsed = Date.now() - lastVisitorActivityRef.current;
+      const remaining = INACTIVITY_CLOSE_MS - elapsed;
+      if (remaining <= 0) {
+        if (autoClosingRef.current) return;
+        autoClosingRef.current = true;
+        setInactivityRemainingSec(null);
+        closeLiveChatSession(
+          sessionId,
+          'timeout',
+          settings.agentLabel || `${settings.brandTitle || 'Live'} Support`,
+        ).catch(() => {
+          autoClosingRef.current = false;
+        });
+        logLiveChatSmsToSheet({
+          sessionId,
+          sender: 'system',
+          senderName: settings.agentLabel || 'Live Support',
+          visitorContact: sessionData?.visitorContact,
+          topic: sessionData?.topic,
+          messageType: 'timeout',
+          text: 'দীর্ঘ ১০ মিনিট কোনো উত্তর না পাওয়ায় চ্যাটটি স্বয়ংক্রিয়ভাবে বন্ধ করা হয়েছে।',
+          formTitle,
+          sheetSyncEnabled: settings.sheetSyncEnabled !== false,
+          sheetTitle: settings.sheetTitle || 'Live Chat SMS',
+          appsScriptUrl: settings.sheetAppsScriptUrl || '',
+        }).catch(() => {});
+      } else if (remaining <= INACTIVITY_WARN_MS) {
+        setInactivityRemainingSec(Math.ceil(remaining / 1000));
+      } else {
+        setInactivityRemainingSec(null);
+      }
+    };
+
+    const timer = window.setInterval(checkIdle, 1000);
+    document.addEventListener('visibilitychange', checkIdle);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkIdle);
+    };
+  }, [
+    sessionId,
+    screen,
+    sessionData?.status,
+    sessionData?.visitorContact,
+    sessionData?.topic,
+    settings.agentLabel,
+    settings.brandTitle,
+    settings.sheetSyncEnabled,
+    settings.sheetTitle,
+    settings.sheetAppsScriptUrl,
+    formTitle,
+  ]);
 
   const accent = settings.primaryColor || '#6366F1';
   const brand = settings.brandTitle || 'Cv666';
@@ -435,6 +522,7 @@ export function LiveChatWidgetView({
       setSessionId(newSid);
       setScreen('chat');
       setPrechatMessage('');
+      resetVisitorActivity();
       triggerLiveChatTelegramAlert({
         sessionId: newSid,
         visitorName,
@@ -491,6 +579,7 @@ export function LiveChatWidgetView({
 
   const handleQuickButtonClick = async (btn: QuickBtn) => {
     if (!sessionId || sending || botTyping) return;
+    resetVisitorActivity();
     setSending(true);
     setActiveButtons(null);
     setButtonsForMessageId(null);
@@ -544,6 +633,7 @@ export function LiveChatWidgetView({
 
   const handleComposerChange = (val: string) => {
     setComposerText(val);
+    resetVisitorActivity();
     if (!sessionId) return;
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
     const hasText = val.trim().length > 0;
@@ -566,6 +656,7 @@ export function LiveChatWidgetView({
     const img = pendingImageDataUrl;
     if (!text && !img) return;
 
+    resetVisitorActivity();
     setSending(true);
     setShowEmoji(false);
     setErrorMsg(null);
@@ -632,6 +723,7 @@ export function LiveChatWidgetView({
       return;
     }
     setErrorMsg(null);
+    resetVisitorActivity();
     const compressed = await compressImageToDataUrl(file, 640, 0.65);
     if (!compressed) {
       setErrorMsg('ছবিটি কমপ্রেস করা যায়নি, অনুগ্রহ করে ছোট ছবি নির্বাচন করুন।');
@@ -651,6 +743,8 @@ export function LiveChatWidgetView({
     setComposerText('');
     setErrorMsg(null);
     autoSentAtRef.current = {};
+    autoClosingRef.current = false;
+    resetVisitorActivity();
     setScreen('welcome');
   };
 
@@ -948,7 +1042,10 @@ export function LiveChatWidgetView({
                   const showBtns = activeButtons && buttonsForMessageId === msg.id;
                   const isFormLink = msg.messageType === 'form_link' && msg.formSlug;
 
-                  if (msg.sender === 'system' && msg.text.includes('ক্লোজ করেছেন')) {
+                  if (
+                    msg.sender === 'system' &&
+                    (msg.text.includes('ক্লোজ করেছেন') || msg.text.includes('স্বয়ংক্রিয়ভাবে বন্ধ'))
+                  ) {
                     return (
                       <div key={msg.id} className="text-center py-1">
                         <span className="inline-block px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
@@ -992,6 +1089,7 @@ export function LiveChatWidgetView({
                               }}
                               onSubmitted={async (uidValue, fTitle) => {
                                 if (!sessionId) return;
+                                resetVisitorActivity();
                                 const confirmText = `✅ "${fTitle}" ফর্মটি সফলভাবে সাবমিট করেছি। অর্ডার/টিকিট আইডি: ${uidValue}`;
                                 try {
                                   await sendLiveChatMessage({
@@ -1097,6 +1195,21 @@ export function LiveChatWidgetView({
 
               <div ref={endRef} />
             </div>
+
+            {inactivityRemainingSec !== null && sessionData?.status !== 'resolved' && (
+              <div className="px-4 py-1.5 bg-amber-50 text-amber-800 text-[11px] font-medium border-t border-amber-200 flex items-center justify-between gap-2 shrink-0">
+                <span>
+                  আর <span className="font-mono font-bold tabular-nums">{formatCountdownMmSs(inactivityRemainingSec)}</span> মিনিটের মধ্যে উত্তর না দিলে চ্যাটটি বন্ধ হবে।
+                </span>
+                <button
+                  type="button"
+                  onClick={resetVisitorActivity}
+                  className="px-2 py-0.5 rounded bg-amber-600 text-white text-[10px] font-semibold shrink-0 hover:bg-amber-700"
+                >
+                  চালু রাখুন
+                </button>
+              </div>
+            )}
 
             {errorMsg && (
               <div className="px-4 py-1.5 bg-red-50 text-red-600 text-xs border-t border-red-100">

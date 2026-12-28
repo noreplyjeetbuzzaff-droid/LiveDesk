@@ -11,6 +11,7 @@ import {
   lookupOrderStatusByUid,
   type PublicOrderTrackingInfo,
 } from '../lib/firestoreService';
+import { VerificationProgressBar } from './VerificationProgressBar';
 
 interface OrderSearchCardProps {
   darkMode?: boolean;
@@ -156,6 +157,12 @@ export function OrderSearchCard({
               </button>
             </div>
           </div>
+
+          <VerificationProgressBar
+            status={result.status}
+            compact
+            darkMode={darkMode}
+          />
 
           <div
             className={`grid grid-cols-2 gap-x-3 gap-y-1 pt-1.5 border-t text-[10px] ${
