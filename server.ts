@@ -1022,9 +1022,16 @@ function createApp() {
   // Google Apps Script Web App Proxy (SSRF-safe allowlist)
   // ------------------------------------------------------------------
   const APPS_SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_\-]+\/exec$/;
+  const LEGACY_APPS_SCRIPT_URL =
+    'https://script.google.com/macros/s/AKfycbw8SvgT7kX4svzIUf1VIjqbpbBV_Mv9oCZ0aD2nSQk4xfFyNxuIurBRzg3JuAymr9a8/exec';
   const DEFAULT_APPS_SCRIPT_URL =
     process.env.APPS_SCRIPT_URL ||
-    'https://script.google.com/macros/s/AKfycbw8SvgT7kX4svzIUf1VIjqbpbBV_Mv9oCZ0aD2nSQk4xfFyNxuIurBRzg3JuAymr9a8/exec';
+    'https://script.google.com/macros/s/AKfycbwUvzELAhIN-jlLrAMHoPqqtf5piFsxIW3dUO3675yj97Aix0nPEOQpPYXd8rFwl6Fw/exec';
+  const resolveServerAppsScriptUrl = (raw?: string): string => {
+    const cleaned = String(raw || '').trim();
+    if (!cleaned || cleaned === LEGACY_APPS_SCRIPT_URL) return DEFAULT_APPS_SCRIPT_URL;
+    return APPS_SCRIPT_URL_RE.test(cleaned) ? cleaned : DEFAULT_APPS_SCRIPT_URL;
+  };
 
   const sanitizeAppsScriptData = (val: unknown): unknown => {
     if (val === null || val === undefined) return '';
@@ -1111,7 +1118,7 @@ function createApp() {
   };
 
   app.post('/api/apps-script/proxy', async (req: Request, res: Response) => {
-    const rawUrl = String(req.body?.url || DEFAULT_APPS_SCRIPT_URL).trim();
+    const rawUrl = resolveServerAppsScriptUrl(req.body?.url);
     if (!APPS_SCRIPT_URL_RE.test(rawUrl)) {
       res.status(400).json({ ok: false, error: 'অবৈধ Google Apps Script URL।' });
       return;
@@ -1134,8 +1141,7 @@ function createApp() {
 
   // Upload image to owner's Google Drive via Apps Script DriveApp Web App
   app.post('/api/drive/upload', async (req: Request, res: Response) => {
-    const rawUrl = String(req.body?.url || liveChatSheetConfig?.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL).trim();
-    const targetUrl = APPS_SCRIPT_URL_RE.test(rawUrl) ? rawUrl : DEFAULT_APPS_SCRIPT_URL;
+    const targetUrl = resolveServerAppsScriptUrl(req.body?.url || liveChatSheetConfig?.appsScriptUrl);
     const dataUrl = String(req.body?.dataUrl || '').trim();
     if (!dataUrl || !dataUrl.startsWith('data:image/')) {
       res.status(400).json({ ok: false, error: 'সঠিক ছবির ডেটা পাওয়া যায়নি।' });
@@ -1539,7 +1545,7 @@ function createApp() {
     const enabled = req.body?.enabled !== false;
     const sheetTitle = sanitizeSheetTitle(String(req.body?.sheetTitle || 'Live Chat SMS'));
     const rawUrl = String(req.body?.appsScriptUrl || '').trim();
-    const finalUrl = rawUrl && APPS_SCRIPT_URL_RE.test(rawUrl) ? rawUrl : DEFAULT_APPS_SCRIPT_URL;
+    const finalUrl = resolveServerAppsScriptUrl(rawUrl);
     liveChatSheetConfig = { enabled, sheetTitle, appsScriptUrl: finalUrl };
     res.json({ ok: true, enabled, sheetTitle });
   });
@@ -1592,9 +1598,9 @@ function createApp() {
       : rawText;
     const formTitle = String(req.body?.formTitle || 'লাইভ চ্যাট').trim().slice(0, 140);
     const rawScriptUrl = String(req.body?.appsScriptUrl || '').trim();
-    const scriptUrl = rawScriptUrl && APPS_SCRIPT_URL_RE.test(rawScriptUrl)
-      ? rawScriptUrl
-      : liveChatSheetConfig.appsScriptUrl;
+    const scriptUrl = rawScriptUrl
+      ? resolveServerAppsScriptUrl(rawScriptUrl)
+      : resolveServerAppsScriptUrl(liveChatSheetConfig.appsScriptUrl);
     const sheetTitle = sanitizeSheetTitle(
       String(req.body?.sheetTitle || liveChatSheetConfig.sheetTitle || 'Live Chat SMS'),
     );
@@ -1624,9 +1630,9 @@ function createApp() {
 
   app.post('/api/livechat/sheets/test', async (req: Request, res: Response) => {
     const rawScriptUrl = String(req.body?.appsScriptUrl || '').trim();
-    const scriptUrl = rawScriptUrl && APPS_SCRIPT_URL_RE.test(rawScriptUrl)
-      ? rawScriptUrl
-      : liveChatSheetConfig.appsScriptUrl;
+    const scriptUrl = rawScriptUrl
+      ? resolveServerAppsScriptUrl(rawScriptUrl)
+      : resolveServerAppsScriptUrl(liveChatSheetConfig.appsScriptUrl);
     const sheetTitle = sanitizeSheetTitle(
       String(req.body?.sheetTitle || liveChatSheetConfig.sheetTitle || 'Live Chat SMS'),
     );

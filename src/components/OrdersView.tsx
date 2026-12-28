@@ -430,10 +430,10 @@ export function OrdersView({
       </div>
 
       {/* Contextual Bulk Selection Action Bar */}
-      {(selectedOrders.length > 0 || (viewMode === 'cards' && filtered.length > 0)) && (
+      {filtered.length > 0 && (
         <div className="print:hidden flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50/80 dark:bg-blue-950/30">
           <div className="flex items-center gap-2.5">
-            <label className="inline-flex items-center gap-2 cursor-pointer text-[10px] font-semibold text-slate-800 dark:text-slate-100">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-800 dark:text-slate-100">
               <input
                 type="checkbox"
                 checked={allFilteredSelected}
@@ -442,7 +442,7 @@ export function OrdersView({
               />
               {selectedOrders.length > 0
                 ? `${selectedOrders.length}টি অর্ডার মার্ক করা হয়েছে`
-                : `সবগুলো মার্ক করুন (${filtered.length})`}
+                : `সবগুলো মার্ক করুন (${filtered.length}) — প্রিন্ট বা ডিলিট করতে`}
             </label>
           </div>
 
@@ -451,23 +451,23 @@ export function OrdersView({
               <button
                 type="button"
                 onClick={handlePrintSelected}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-semibold transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold transition-colors whitespace-nowrap"
               >
-                <Printer className="w-3 h-3" />
-                মার্ক করা লিস্ট প্রিন্ট ({selectedOrders.length})
+                <Printer className="w-3.5 h-3.5" />
+                প্রিন্ট ({selectedOrders.length})
               </button>
               <button
                 type="button"
                 onClick={handleBulkDeleteClick}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-semibold transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold transition-colors whitespace-nowrap"
               >
-                <Trash2 className="w-3 h-3" />
-                মার্ক করা ডিলিট ({selectedOrders.length})
+                <Trash2 className="w-3.5 h-3.5" />
+                ডিলিট ({selectedOrders.length})
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-[10px] font-medium transition-colors"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium transition-colors"
               >
                 <X className="w-3 h-3" />
                 বাতিল
@@ -1055,18 +1055,18 @@ export function OrdersView({
               <div className="space-y-4">
                 <div className="flex items-end justify-between border-b border-slate-300 pb-3">
                   <div>
-                    <h1 className="text-[10px] font-bold text-slate-900">
+                    <h1 className="text-base font-bold text-slate-900">
                       {printMode === 'selected'
                         ? 'মার্ক করা অর্ডার তালিকা'
                         : 'অর্ডার ও সাবমিশন রিপোর্ট'}
                     </h1>
-                    <p className="text-[10px] text-slate-600 mt-0.5">
+                    <p className="text-xs text-slate-600 mt-0.5">
                       মোট অর্ডার: {listToPrint.length}টি · প্রিন্ট তারিখ: {new Date().toLocaleString('en-GB')}
                     </p>
                   </div>
                 </div>
 
-                <table className="w-full text-[10px] border-collapse">
+                <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-slate-400 text-left">
                       <th className="py-2 pr-2">#</th>

@@ -385,8 +385,10 @@ export async function updateSheetRowStatus(params: {
 // ------------------------------------------------------------------
 // Google Apps Script Web App Integration (No OAuth Popup Required)
 // ------------------------------------------------------------------
-export const DEFAULT_APPS_SCRIPT_URL =
+export const LEGACY_APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbw8SvgT7kX4svzIUf1VIjqbpbBV_Mv9oCZ0aD2nSQk4xfFyNxuIurBRzg3JuAymr9a8/exec';
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbwUvzELAhIN-jlLrAMHoPqqtf5piFsxIW3dUO3675yj97Aix0nPEOQpPYXd8rFwl6Fw/exec';
 export const DEFAULT_SPREADSHEET_ID = '1JMjS6-lqCVA8lwVuSo0PEebjyXmlYVd2Z6Bh4H8EJeo';
 export const DEFAULT_SPREADSHEET_URL =
   'https://docs.google.com/spreadsheets/d/1JMjS6-lqCVA8lwVuSo0PEebjyXmlYVd2Z6Bh4H8EJeo/edit';
@@ -399,6 +401,7 @@ export function isValidAppsScriptUrl(url: string): boolean {
 
 export function resolveAppsScriptUrl(customUrl?: string): string {
   const cleaned = String(customUrl || '').trim();
+  if (!cleaned || cleaned === LEGACY_APPS_SCRIPT_URL) return DEFAULT_APPS_SCRIPT_URL;
   return isValidAppsScriptUrl(cleaned) ? cleaned : DEFAULT_APPS_SCRIPT_URL;
 }
 

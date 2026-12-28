@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Palette,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Send,
@@ -119,6 +120,10 @@ export function AdminLiveChatView({
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [checkedSessionIds, setCheckedSessionIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [chatPrintMode, setChatPrintMode] = useState<'single' | 'selected'>('selected');
   const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<LiveChatMessage | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
 
@@ -1397,8 +1402,77 @@ export function AdminLiveChatView({
     </div>
   );
 
+  const checkedIdSet = useMemo(() => new Set(checkedSessionIds), [checkedSessionIds]);
+  const checkedSessions = useMemo(
+    () => sessions.filter((s) => checkedIdSet.has(s.id)),
+    [sessions, checkedIdSet],
+  );
+  const allFilteredChecked =
+    filteredSessions.length > 0 && filteredSessions.every((s) => checkedIdSet.has(s.id));
+
+  const toggleCheckedSession = (id: string) => {
+    setCheckedSessionIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const toggleCheckAllFiltered = () => {
+    if (allFilteredChecked) {
+      const fIds = new Set(filteredSessions.map((s) => s.id));
+      setCheckedSessionIds((prev) => prev.filter((id) => !fIds.has(id)));
+    } else {
+      const merged = new Set([...checkedSessionIds, ...filteredSessions.map((s) => s.id)]);
+      setCheckedSessionIds(Array.from(merged));
+    }
+  };
+
+  const handleBulkPrintChats = () => {
+    if (checkedSessions.length === 0) return;
+    setChatPrintMode('selected');
+    window.setTimeout(() => {
+      window.print();
+    }, 80);
+  };
+
+  const handlePrintActiveChat = () => {
+    if (!activeSession) return;
+    setChatPrintMode('single');
+    window.setTimeout(() => {
+      window.print();
+    }, 80);
+  };
+
+  const handleBulkDeleteChatsConfirmed = async () => {
+    if (checkedSessions.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    try {
+      let okCount = 0;
+      for (const s of checkedSessions) {
+        try {
+          await deleteLiveChatSession(s.id);
+          okCount += 1;
+        } catch {
+          // continue deleting remaining selected chats
+        }
+      }
+      if (selectedId && checkedIdSet.has(selectedId)) {
+        setSelectedId(null);
+        setMessages([]);
+        setMobileShowChat(false);
+      }
+      setCheckedSessionIds([]);
+      setConfirmBulkDelete(false);
+      onNotify(`${okCount}টি চ্যাট স্থায়ীভাবে ডিলিট করা হয়েছে।`, 'success');
+    } catch {
+      onNotify('মার্ক করা চ্যাট ডিলিট করা যায়নি।', 'error');
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      <div className="print:hidden space-y-4">
       {/* Clean top workspace strip */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="min-w-0">
@@ -1517,6 +1591,44 @@ export function AdminLiveChatView({
                 </button>
               ))}
             </div>
+
+            {filteredSessions.length > 0 && (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allFilteredChecked}
+                    onChange={toggleCheckAllFiltered}
+                    className="w-3.5 h-3.5 rounded accent-[#6366F1] cursor-pointer"
+                  />
+                  {checkedSessions.length > 0
+                    ? `${checkedSessions.length}টি মার্ক`
+                    : `সব মার্ক (${filteredSessions.length})`}
+                </label>
+                {checkedSessions.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleBulkPrintChats}
+                      title="মার্ক করা চ্যাট প্রিন্ট করুন"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-semibold"
+                    >
+                      <Printer className="w-3 h-3" />
+                      প্রিন্ট
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkDelete(true)}
+                      title="মার্ক করা চ্যাট ডিলিট করুন"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      ডিলিট
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -1558,25 +1670,38 @@ export function AdminLiveChatView({
             ) : (
               filteredSessions.map((s) => {
                 const selected = s.id === selectedId;
+                const isChecked = checkedIdSet.has(s.id);
                 const unread = Number(s.unreadByAdmin) || 0;
                 return (
-                  <button
+                  <div
                     key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(s.id);
-                      setMobileShowChat(true);
-                      if (unread > 0) markChatReadByAdmin(s.id);
-                    }}
-                    className={`w-full text-left px-3 py-3 flex items-start gap-2.5 transition-colors ${
+                    className={`w-full px-3 py-3 flex items-start gap-2 transition-colors ${
                       selected
                         ? 'bg-[#EDE9FE]/60 dark:bg-indigo-500/15'
+                        : isChecked
+                        ? 'bg-blue-50/70 dark:bg-blue-950/30'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-full bg-[#EDE9FE] text-[#4F46E5] flex items-center justify-center font-bold text-xs shrink-0">
-                      {s.visitorName.trim().charAt(0).toUpperCase() || 'V'}
-                    </div>
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => toggleCheckedSession(s.id)}
+                      aria-label={`${s.visitorName} মার্ক করুন`}
+                      className="mt-2.5 w-3.5 h-3.5 rounded accent-[#6366F1] cursor-pointer shrink-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(s.id);
+                        setMobileShowChat(true);
+                        if (unread > 0) markChatReadByAdmin(s.id);
+                      }}
+                      className="flex-1 min-w-0 text-left flex items-start gap-2.5"
+                    >
+                      <div className="w-9 h-9 rounded-full bg-[#EDE9FE] text-[#4F46E5] flex items-center justify-center font-bold text-xs shrink-0">
+                        {s.visitorName.trim().charAt(0).toUpperCase() || 'V'}
+                      </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -1600,8 +1725,9 @@ export function AdminLiveChatView({
                           </span>
                         )}
                       </div>
-                    </div>
-                  </button>
+                      </div>
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -1721,6 +1847,14 @@ export function AdminLiveChatView({
                     title="ভিজিটর তথ্য"
                   >
                     <Info className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintActiveChat}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                    title="এই চ্যাট প্রিন্ট করুন"
+                  >
+                    <Printer className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
@@ -2261,6 +2395,39 @@ export function AdminLiveChatView({
         </div>
       )}
 
+      {/* Bulk Delete Confirmation Modal */}
+      {confirmBulkDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              {checkedSessions.length}টি মার্ক করা চ্যাট ডিলিট করবেন?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              নির্বাচিত কনভারসেশনগুলোর সকল মেসেজ স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={() => setConfirmBulkDelete(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={handleBulkDeleteChatsConfirmed}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {bulkDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                সব ডিলিট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Lightbox Image Viewer */}
       {lightboxImage && (
         <div
@@ -2283,6 +2450,70 @@ export function AdminLiveChatView({
           />
         </div>
       )}
+      </div>
+
+      {/* Print-only View for Marked Chats or Active Conversation */}
+      <div className="hidden print:block text-slate-900 bg-white p-6 space-y-4">
+        {chatPrintMode === 'single' && activeSession ? (
+          <div className="space-y-4">
+            <div className="border-b border-slate-300 pb-3 flex items-end justify-between">
+              <div>
+                <h1 className="text-lg font-bold">লাইভ চ্যাট কথোপকথন — {activeSession.visitorName}</h1>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  যোগাযোগ: {activeSession.visitorContact || '—'} · বিষয়: {activeSession.topic || 'সাধারণ সাপোর্ট'} · অবস্থা: {STATUS_LABELS[activeSession.status]}
+                </p>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                প্রিন্ট: {new Date().toLocaleString('en-GB')}
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              {messages.map((m) => (
+                <div key={m.id} className="border border-slate-200 rounded-lg p-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 mb-1">
+                    <span>{m.sender === 'agent' ? 'এজেন্ট (Admin)' : m.sender === 'system' ? 'সিস্টেম' : activeSession.visitorName}</span>
+                    <span className="font-normal text-slate-500">{formatChatTimeShort(m.createdAt)}</span>
+                  </div>
+                  <p className="text-xs text-slate-900 whitespace-pre-wrap break-words">{m.text}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="border-b border-slate-300 pb-3">
+              <h1 className="text-lg font-bold">মার্ক করা লাইভ চ্যাট তালিকা</h1>
+              <p className="text-xs text-slate-600 mt-0.5">
+                মোট চ্যাট: {checkedSessions.length}টি · প্রিন্ট তারিখ: {new Date().toLocaleString('en-GB')}
+              </p>
+            </div>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-400 text-left">
+                  <th className="py-2 pr-2">#</th>
+                  <th className="py-2 pr-3">নাম</th>
+                  <th className="py-2 pr-3">যোগাযোগ</th>
+                  <th className="py-2 pr-3">বিষয়</th>
+                  <th className="py-2 pr-3">সর্বশেষ বার্তা</th>
+                  <th className="py-2">অবস্থা</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {checkedSessions.map((s, idx) => (
+                  <tr key={s.id}>
+                    <td className="py-2 pr-2 tabular-nums">{idx + 1}</td>
+                    <td className="py-2 pr-3 font-semibold">{s.visitorName}</td>
+                    <td className="py-2 pr-3">{s.visitorContact || '—'}</td>
+                    <td className="py-2 pr-3">{s.topic || 'সাপোর্ট'}</td>
+                    <td className="py-2 pr-3">{s.lastMessage || '—'}</td>
+                    <td className="py-2 whitespace-nowrap">{STATUS_LABELS[s.status]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
