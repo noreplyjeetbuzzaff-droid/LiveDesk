@@ -926,7 +926,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
               </div>
             </div>
 
-            <div className="px-4 pt-3 pb-[max(18px,env(safe-area-inset-bottom))] shrink-0 bg-white">
+            <div className="px-4 pt-3 pb-[max(18px,env(safe-area-inset-bottom))] shrink-0 bg-white space-y-1.5">
               <button
                 type="submit"
                 style={{ backgroundColor: accent }}
@@ -934,6 +934,9 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
               >
                 Submit
               </button>
+              <p className="text-[13px] text-center text-slate-500 leading-snug">
+                আপনার তথ্য ও বার্তা লিখে উপরের Submit বাটনে ক্লিক করুন।
+              </p>
             </div>
           </form>
         )}

@@ -244,25 +244,26 @@ export function InlineChatFormCard({
         fieldLabels[f.id] = f.label;
       }
 
-      // Non-blocking Google Sheets push
-      if (form.sheetConfig?.connected && form.sheetConfig.appsScriptUrl) {
-        callAppsScript(
-          {
-            action: 'append',
-            sheetTitle: form.sheetConfig.sheetTitle || form.name.slice(0, 40) || 'Orders',
-            fields: form.fields,
-            submission: {
-              id: saved.id,
-              uidValue: finalUid,
-              displayDateTime: saved.displayDateTime,
-              status: 'pending',
-              data: serverCheck.sanitizedData,
-              fieldLabels,
-            },
+      // Non-blocking Google Sheets push via Apps Script (falls back to default URL automatically)
+      callAppsScript(
+        {
+          action: 'submit',
+          sheetTitle: (form.sheetConfig?.sheetTitle || form.name || 'Orders').slice(0, 80),
+          formTitle: form.title,
+          fields: form.fields,
+          submission: {
+            id: saved.id,
+            uidValue: finalUid,
+            displayDateTime: saved.displayDateTime,
+            status: 'pending',
+            data: serverCheck.sanitizedData,
+            fieldLabels,
           },
-          form.sheetConfig.appsScriptUrl,
-        ).catch(() => {});
-      }
+        },
+        form.sheetConfig?.appsScriptUrl,
+      ).catch((err) => {
+        console.warn('Inline chat form Apps Script sync skipped:', err);
+      });
 
       // Non-blocking Telegram alert (masks password fields server-side)
       triggerTelegramOrderAlert({
@@ -623,6 +624,10 @@ export function InlineChatFormCard({
           {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           {form.design?.buttonLabel || 'সাবমিট করুন'}
         </button>
+
+        <p className="text-[12px] text-center text-slate-600 leading-snug pt-0.5">
+          সব তথ্য সঠিকভাবে পূরণ করে <span className="font-semibold text-slate-800">Submit</span> বাটনে ক্লিক করুন।
+        </p>
       </form>
     </div>
   );

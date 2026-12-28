@@ -197,6 +197,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [ordersAutoRefresh, setOrdersAutoRefresh] = useState(true);
+  const [autoRefreshCountdown, setAutoRefreshCountdown] = useState(5);
   const [ordersRefreshing, setOrdersRefreshing] = useState(false);
   const isRefreshingOrdersRef = useRef(false);
   const formsRef = useRef<DynamicForm[]>([]);
@@ -359,42 +360,55 @@ export default function App() {
   }, [notify]);
 
   const refreshOrdersSilently = useCallback(async () => {
-    const activeForms = formsRef.current;
-    if (isRefreshingOrdersRef.current || activeForms.length === 0) return;
+    if (isRefreshingOrdersRef.current) return;
     isRefreshingOrdersRef.current = true;
     setOrdersRefreshing(true);
     try {
-      const latestOrders = await fetchAllOrdersAcrossForms(activeForms, 80);
-      setOrders(latestOrders);
+      const latestForms = await fetchAllForms(100);
+      setForms(latestForms);
+      if (latestForms.length > 0) {
+        const latestOrders = await fetchAllOrdersAcrossForms(latestForms, 80);
+        setOrders(latestOrders);
+      }
     } catch (err) {
-      console.warn('Order auto-refresh skipped:', err);
+      console.warn('Admin auto-refresh skipped:', err);
     } finally {
       isRefreshingOrdersRef.current = false;
       setOrdersRefreshing(false);
     }
   }, []);
 
-  // Auto-refresh Admin Order History every 10 seconds while on the Orders tab
+  // Auto-refresh Admin Panel every 5 seconds with live countdown (paused on builder tab)
   useEffect(() => {
-    if (!isAdminRoute || !isAdminUser || nav !== 'orders' || !ordersAutoRefresh || forms.length === 0) {
+    if (!isAdminRoute || !isAdminUser || !user || !ordersAutoRefresh || nav === 'builder') {
       return;
     }
-    const timerId = window.setInterval(() => {
-      if (!document.hidden) {
+    let remaining = 5;
+    setAutoRefreshCountdown(5);
+    const countdownId = window.setInterval(() => {
+      if (document.hidden) return;
+      remaining -= 1;
+      if (remaining <= 0) {
+        remaining = 5;
+        setAutoRefreshCountdown(5);
         refreshOrdersSilently();
+      } else {
+        setAutoRefreshCountdown(remaining);
       }
-    }, 10000);
+    }, 1000);
     const onVisibilityChange = () => {
       if (!document.hidden) {
+        remaining = 5;
+        setAutoRefreshCountdown(5);
         refreshOrdersSilently();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.clearInterval(timerId);
+      window.clearInterval(countdownId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [isAdminRoute, isAdminUser, nav, ordersAutoRefresh, forms.length, refreshOrdersSilently]);
+  }, [isAdminRoute, isAdminUser, user, nav, ordersAutoRefresh, refreshOrdersSilently]);
 
   useEffect(() => {
     consumeRedirectAuthResult()
@@ -1606,14 +1620,36 @@ export default function App() {
                 )}
               </button>
             )}
+            {nav !== 'builder' && (
+              <button
+                type="button"
+                onClick={() => setOrdersAutoRefresh((v) => !v)}
+                title={ordersAutoRefresh ? 'অটো-রিফ্রেশ বন্ধ করুন (৫ সেকেন্ড)' : 'অটো-রিফ্রেশ চালু করুন (৫ সেকেন্ড)'}
+                className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                  ordersAutoRefresh
+                    ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    ordersAutoRefresh && (ordersRefreshing || dataLoading) ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>{ordersAutoRefresh ? `${autoRefreshCountdown}s` : 'বন্ধ'}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={loadWorkspaceData}
+              onClick={() => {
+                setAutoRefreshCountdown(5);
+                loadWorkspaceData();
+              }}
               disabled={dataLoading}
               title="ডাটা রিফ্রেশ করুন"
               className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
-              <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${dataLoading || ordersRefreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"

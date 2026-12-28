@@ -922,6 +922,10 @@ export function PublicFormView({
                     {submitting ? 'অর্ডার যাচাই হচ্ছে...' : form.design.buttonLabel || 'অর্ডার ও পেমেন্ট কনফার্ম করুন'}
                   </button>
 
+                  <p className="text-[13px] text-center font-medium text-slate-700 leading-snug">
+                    সব তথ্য সঠিকভাবে পূরণ করে উপরের <span className="font-bold text-slate-900">Submit</span> বাটনে ক্লিক করুন।
+                  </p>
+
                   {/* Guidance & security info moved below submit button at 13px */}
                   <div className="rounded-xl border border-blue-100 bg-blue-50/70 px-3.5 py-3 space-y-1">
                     <p className="text-[13px] font-bold text-blue-900 leading-snug">

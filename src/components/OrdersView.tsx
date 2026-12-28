@@ -296,7 +296,7 @@ export function OrdersView({
                   : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
               }`}
             >
-              অটো-রিফ্রেশ (১০ সে.): {autoRefreshEnabled ? 'চালু' : 'বন্ধ'}
+              অটো-রিফ্রেশ (৫ সে.): {autoRefreshEnabled ? 'চালু' : 'বন্ধ'}
             </button>
           )}
           {onRefreshOrders && (

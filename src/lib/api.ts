@@ -400,6 +400,55 @@ export function resolveAppsScriptUrl(customUrl?: string): string {
   return isValidAppsScriptUrl(cleaned) ? cleaned : DEFAULT_APPS_SCRIPT_URL;
 }
 
+function sanitizeAppsScriptValue(val: unknown): unknown {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'object' && !Array.isArray(val)) {
+    const obj = val as Record<string, unknown>;
+    if (obj.__kind === 'file') {
+      const name = String(obj.name || 'file');
+      const kb = Math.max(1, Math.round(Number(obj.size || 0) / 1024));
+      return `${name} (${kb} KB)`;
+    }
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === 'previewDataUrl') continue;
+      clean[k] = sanitizeAppsScriptValue(v);
+    }
+    return clean;
+  }
+  if (Array.isArray(val)) {
+    return val.map((item) =>
+      typeof item === 'object' && item !== null ? sanitizeAppsScriptValue(item) : item,
+    );
+  }
+  return val;
+}
+
+function sanitizeAppsScriptPayload(payload: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { ...payload };
+  if (out.submission && typeof out.submission === 'object') {
+    out.submission = {
+      ...out.submission,
+      ...(out.submission.data && typeof out.submission.data === 'object'
+        ? { data: sanitizeAppsScriptValue(out.submission.data) }
+        : {}),
+    };
+  }
+  if (Array.isArray(out.submissions)) {
+    out.submissions = out.submissions.map((sub: any) =>
+      sub && typeof sub === 'object'
+        ? {
+            ...sub,
+            ...(sub.data && typeof sub.data === 'object'
+              ? { data: sanitizeAppsScriptValue(sub.data) }
+              : {}),
+          }
+        : sub,
+    );
+  }
+  return out;
+}
+
 export async function callAppsScript(
   payload: Record<string, any>,
   customUrl?: string,
@@ -409,36 +458,57 @@ export async function callAppsScript(
     throw new Error('অবৈধ Google Apps Script URL।');
   }
 
-  // Try server proxy first (cleanest in full-stack runtime)
-  try {
-    const proxyRes = await fetch('/api/apps-script/proxy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: targetUrl, payload }),
-    });
-    if (proxyRes.status !== 404 && proxyRes.status !== 405) {
-      const data = await proxyRes.json().catch(() => null);
-      if (proxyRes.ok && data && data.ok !== false) {
-        return data;
+  const cleanPayload = sanitizeAppsScriptPayload(payload);
+  const bodyJson = JSON.stringify({ url: targetUrl, payload: cleanPayload });
+  const canKeepAlive = bodyJson.length < 60_000;
+
+  // Try server proxy first (cleanest in full-stack runtime, bypasses browser CORS issues)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const proxyRes = await fetch('/api/apps-script/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        ...(canKeepAlive ? { keepalive: true } : {}),
+        body: bodyJson,
+      });
+      if (proxyRes.status !== 404 && proxyRes.status !== 405) {
+        const data = await proxyRes.json().catch(() => null);
+        if (proxyRes.ok && data && data.ok !== false) {
+          return data;
+        }
+        if (proxyRes.status >= 400 && proxyRes.status < 500 && proxyRes.status !== 429 && data?.error) {
+          throw new Error(data.error);
+        }
+        if (attempt === 0 && proxyRes.status >= 500) {
+          await new Promise((r) => setTimeout(r, 700));
+          continue;
+        }
+        if (data?.error) {
+          throw new Error(data.error);
+        }
       }
-      if (data?.error) {
-        throw new Error(data.error);
+      break;
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (err && msg && !msg.toLowerCase().includes('fetch') && !msg.toLowerCase().includes('network') && !msg.toLowerCase().includes('abort')) {
+        throw err;
       }
-    }
-  } catch (err: any) {
-    // Re-throw explicit API errors returned from Apps Script itself
-    if (err?.message && !String(err.message).toLowerCase().includes('fetch')) {
-      throw err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 700));
+        continue;
+      }
     }
   }
 
   // Direct fallback for static hosting (e.g. Vercel without Express backend).
   // Uses text/plain so browsers skip CORS OPTIONS preflight against Apps Script.
+  const directBody = JSON.stringify(cleanPayload);
   const directRes = await fetch(targetUrl, {
     method: 'POST',
     redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
+    ...(directBody.length < 60_000 ? { keepalive: true } : {}),
+    body: directBody,
   });
   const text = await directRes.text();
   let parsed: any = null;

@@ -1011,33 +1011,98 @@ function createApp() {
     process.env.APPS_SCRIPT_URL ||
     'https://script.google.com/macros/s/AKfycbw8SvgT7kX4svzIUf1VIjqbpbBV_Mv9oCZ0aD2nSQk4xfFyNxuIurBRzg3JuAymr9a8/exec';
 
+  const sanitizeAppsScriptData = (val: unknown): unknown => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'object' && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      if (obj.__kind === 'file') {
+        const name = String(obj.name || 'file');
+        const kb = Math.max(1, Math.round(Number(obj.size || 0) / 1024));
+        return sanitizeCellValue(`${name} (${kb} KB)`);
+      }
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (k === 'previewDataUrl') continue;
+        out[k] = sanitizeAppsScriptData(v);
+      }
+      return out;
+    }
+    if (Array.isArray(val)) return val.map(sanitizeAppsScriptData);
+    return val;
+  };
+
+  const sanitizeAppsScriptPayload = (raw: Record<string, any>): Record<string, any> => {
+    const out: Record<string, any> = { ...raw };
+    if (out.submission && typeof out.submission === 'object' && out.submission.data) {
+      out.submission = {
+        ...out.submission,
+        data: sanitizeAppsScriptData(out.submission.data),
+      };
+    }
+    if (Array.isArray(out.submissions)) {
+      out.submissions = out.submissions.map((sub: any) =>
+        sub && typeof sub === 'object' && sub.data
+          ? { ...sub, data: sanitizeAppsScriptData(sub.data) }
+          : sub,
+      );
+    }
+    return out;
+  };
+
+  const postToAppsScriptWithRetry = async (targetUrl: string, payload: Record<string, any>) => {
+    let lastErr: Error | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const upstream = await fetch(targetUrl, {
+          method: 'POST',
+          redirect: 'follow',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload),
+        });
+        const text = await upstream.text();
+        let parsed: any = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          throw new Error(
+            'Apps Script থেকে সঠিক JSON উত্তর পাওয়া যায়নি। ডিপ্লয়মেন্টে "Who has access: Anyone" সেট করা আছে কি না যাচাই করুন।',
+          );
+        }
+        if (!upstream.ok && upstream.status >= 500 && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 700));
+          continue;
+        }
+        return { ok: upstream.ok, status: upstream.status, parsed };
+      } catch (err: any) {
+        lastErr = err instanceof Error ? err : new Error(String(err || 'Apps Script error'));
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 700));
+          continue;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw lastErr || new Error('Apps Script সার্ভারে সংযোগ করা যায়নি।');
+  };
+
   app.post('/api/apps-script/proxy', async (req: Request, res: Response) => {
     const rawUrl = String(req.body?.url || DEFAULT_APPS_SCRIPT_URL).trim();
     if (!APPS_SCRIPT_URL_RE.test(rawUrl)) {
       res.status(400).json({ ok: false, error: 'অবৈধ Google Apps Script URL।' });
       return;
     }
-    const payload = req.body?.payload && typeof req.body.payload === 'object'
+    const rawPayload = req.body?.payload && typeof req.body.payload === 'object'
       ? req.body.payload
       : { action: 'ping' };
+    const cleanPayload = sanitizeAppsScriptPayload(rawPayload);
 
     try {
-      const upstream = await fetch(rawUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload),
-      });
-      const text = await upstream.text();
-      try {
-        const parsed = JSON.parse(text);
-        res.status(upstream.ok ? 200 : upstream.status).json(parsed);
-      } catch {
-        res.status(502).json({
-          ok: false,
-          error: 'Apps Script থেকে সঠিক JSON উত্তর পাওয়া যায়নি। ডিপ্লয়মেন্টে "Who has access: Anyone" সেট করা আছে কি না যাচাই করুন।',
-        });
-      }
+      const result = await postToAppsScriptWithRetry(rawUrl, cleanPayload);
+      res.status(result.ok ? 200 : result.status).json(result.parsed);
     } catch (err: any) {
       res.status(502).json({
         ok: false,
@@ -1383,30 +1448,11 @@ function createApp() {
       },
     };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const upstream = await fetch(opts.scriptUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload),
-      });
-      const rawText = await upstream.text();
-      let parsed: any = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        throw new Error('Apps Script থেকে সঠিক JSON উত্তর পাওয়া যায়নি।');
-      }
-      if (!upstream.ok || parsed?.ok === false) {
-        throw new Error(parsed?.error || 'Google Sheet-এ লাইভ চ্যাট SMS জমা হয়নি।');
-      }
-      return parsed;
-    } finally {
-      clearTimeout(timer);
+    const result = await postToAppsScriptWithRetry(opts.scriptUrl, payload);
+    if (!result.ok || result.parsed?.ok === false) {
+      throw new Error(result.parsed?.error || 'Google Sheet-এ লাইভ চ্যাট SMS জমা হয়নি।');
     }
+    return result.parsed;
   };
 
   app.post('/api/livechat/sheets/config', (req: Request, res: Response) => {

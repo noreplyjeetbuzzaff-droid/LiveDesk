@@ -927,15 +927,20 @@ export function LiveChatWidgetView({
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={starting}
-                className="w-full py-3 rounded-full text-white text-sm font-bold shadow-md hover:opacity-95 transition-opacity inline-flex items-center justify-center gap-2 disabled:opacity-60"
-                style={{ backgroundColor: accent }}
-              >
-                {starting && <Loader2 className="w-4 h-4 animate-spin" />}
-                Submit
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={starting}
+                  className="w-full py-3 rounded-full text-white text-sm font-bold shadow-md hover:opacity-95 transition-opacity inline-flex items-center justify-center gap-2 disabled:opacity-60"
+                  style={{ backgroundColor: accent }}
+                >
+                  {starting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Submit
+                </button>
+                <p className="text-[13px] text-center text-slate-600 leading-snug">
+                  আপনার তথ্য ও বার্তা লিখে <span className="font-semibold text-slate-800">Submit</span> বাটনে ক্লিক করুন।
+                </p>
+              </div>
             </form>
           </div>
         )}
