@@ -487,7 +487,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       visitorContact: prechatContact.trim(),
       topic: form.title || 'অনলাইন কাস্টমার সার্ভিস',
       text: msg,
-      messageType: 'text',
+      messageType: 'new_chat',
       isNewChat: true,
     }).catch(() => {});
     logLiveChatSmsToSheet({
@@ -497,6 +497,7 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       visitorContact: prechatContact.trim(),
       topic: form.title || 'অনলাইন কাস্টমার সার্ভিস',
       messageType: 'new_chat',
+      isNewChat: true,
       text: msg,
       formTitle: form.title || 'কাস্টমার কেয়ার চ্যাট',
       appsScriptUrl: form.sheetConfig?.appsScriptUrl || '',

@@ -1,8 +1,18 @@
-import { useState } from 'react';
-import { CheckCircle2, Copy, LogOut, Moon, Save, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Bell, CheckCircle2, Copy, Eye, EyeOff, LogOut, Moon, Save, Send, Sun } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { callAppsScript, DEFAULT_APPS_SCRIPT_URL, isValidAppsScriptUrl } from '../lib/api';
+import {
+  callAppsScript,
+  checkLiveChatTelegramStatus,
+  DEFAULT_APPS_SCRIPT_URL,
+  isValidAppsScriptUrl,
+  saveTelegramConfigToServer,
+  TELEGRAM_CHAT_ID_RE,
+  TELEGRAM_TOKEN_RE,
+  testTelegramNotification,
+} from '../lib/api';
 import { APPS_SCRIPT_DRIVE_SHEETS_CODE } from '../lib/appsScriptTemplate';
+import { fetchFormTelegramConfig, saveFormTelegramConfig } from '../lib/firestoreService';
 import type { AppSettings } from '../types/form';
 
 interface SettingsViewProps {
@@ -12,6 +22,7 @@ interface SettingsViewProps {
   onToggleTheme: () => void;
   onSaveSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onLogout: () => void;
+  onNotify?: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
 export function SettingsView({
@@ -21,6 +32,7 @@ export function SettingsView({
   onToggleTheme,
   onSaveSettings,
   onLogout,
+  onNotify,
 }: SettingsViewProps) {
   const [brandName, setBrandName] = useState(settings?.brandName || 'ফর্মফ্লো');
   const [defaultSheetMode, setDefaultSheetMode] = useState<'spreadsheet' | 'worksheet'>(
@@ -37,6 +49,128 @@ export function SettingsView({
   const [scriptStatus, setScriptStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Admin Telegram Bot (used for instant new live chat alerts + fallback for forms)
+  const [tgEnabled, setTgEnabled] = useState(true);
+  const [tgBotToken, setTgBotToken] = useState('');
+  const [tgChatId, setTgChatId] = useState('');
+  const [tgShowToken, setTgShowToken] = useState(false);
+  const [tgSaving, setTgSaving] = useState(false);
+  const [tgTesting, setTgTesting] = useState(false);
+  const [tgStatusMsg, setTgStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [tgServerConfigured, setTgServerConfigured] = useState(false);
+  const [tgEnvSource, setTgEnvSource] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchFormTelegramConfig('livechat_alerts').then((cfg) => {
+      if (!active) return;
+      if (cfg.botToken || cfg.chatId || cfg.enabled) {
+        setTgEnabled(cfg.enabled);
+        setTgBotToken(cfg.botToken);
+        setTgChatId(cfg.chatId);
+        // Keep backend synced automatically after server restarts
+        if (cfg.enabled && cfg.botToken && cfg.chatId) {
+          saveTelegramConfigToServer({
+            formId: 'livechat_alerts',
+            enabled: cfg.enabled,
+            botToken: cfg.botToken,
+            chatId: cfg.chatId,
+          }).then((ok) => {
+            if (active && ok) setTgServerConfigured(true);
+          }).catch(() => {});
+        }
+      }
+    }).catch(() => {});
+
+    checkLiveChatTelegramStatus().then((st) => {
+      if (!active) return;
+      setTgServerConfigured(st.configured);
+      setTgEnvSource(st.source === 'env');
+    }).catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveTelegram = async () => {
+    const cleanToken = tgBotToken.trim();
+    const cleanChatId = tgChatId.trim();
+    if (tgEnabled || cleanToken) {
+      if (!TELEGRAM_TOKEN_RE.test(cleanToken)) {
+        const msg = 'সঠিক Telegram Bot Token লিখুন (যেমন: 123456789:AA...)।';
+        setTgStatusMsg({ ok: false, text: msg });
+        onNotify?.(msg, 'error');
+        return;
+      }
+    }
+    if (tgEnabled || cleanChatId) {
+      if (!TELEGRAM_CHAT_ID_RE.test(cleanChatId)) {
+        const msg = 'সঠিক Telegram Chat ID লিখুন (যেমন: 6081054558 বা @channel)।';
+        setTgStatusMsg({ ok: false, text: msg });
+        onNotify?.(msg, 'error');
+        return;
+      }
+    }
+    setTgSaving(true);
+    setTgStatusMsg(null);
+    try {
+      const payload = {
+        enabled: tgEnabled,
+        botToken: cleanToken,
+        chatId: cleanChatId,
+      };
+      await saveFormTelegramConfig('livechat_alerts', payload);
+      const serverOk = await saveTelegramConfigToServer({
+        formId: 'livechat_alerts',
+        ...payload,
+      });
+      if (serverOk || !tgEnabled) {
+        setTgServerConfigured(Boolean(tgEnabled && cleanToken && cleanChatId));
+        const okText = tgEnabled
+          ? 'Telegram Bot ও Chat ID সেভ এবং সক্রিয় হয়েছে!'
+          : 'Telegram নোটিফিকেশন বন্ধ করে সেভ করা হয়েছে।';
+        setTgStatusMsg({ ok: true, text: okText });
+        onNotify?.(okText, 'success');
+      } else {
+        const errText = 'সার্ভারে Telegram তথ্য সিঙ্ক করা যায়নি। আবার চেষ্টা করুন।';
+        setTgStatusMsg({ ok: false, text: errText });
+        onNotify?.(errText, 'error');
+      }
+    } catch {
+      const errText = 'Telegram সেটিংস সেভ করা যায়নি।';
+      setTgStatusMsg({ ok: false, text: errText });
+      onNotify?.(errText, 'error');
+    } finally {
+      setTgSaving(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    const cleanToken = tgBotToken.trim();
+    const cleanChatId = tgChatId.trim();
+    setTgTesting(true);
+    setTgStatusMsg(null);
+    try {
+      const res = await testTelegramNotification({
+        botToken: cleanToken,
+        chatId: cleanChatId,
+        formTitle: `${brandName || 'ফর্মফ্লো'} — অ্যাডমিন ও লাইভ চ্যাট`,
+      });
+      if (res.ok) {
+        const okText = 'টেস্ট মেসেজ সফলভাবে আপনার Telegram-এ পাঠানো হয়েছে!';
+        setTgStatusMsg({ ok: true, text: okText });
+        onNotify?.(okText, 'success');
+      } else {
+        const errText = res.error || 'টেস্ট মেসেজ পাঠানো যায়নি।';
+        setTgStatusMsg({ ok: false, text: errText });
+        onNotify?.(errText, 'error');
+      }
+    } finally {
+      setTgTesting(false);
+    }
+  };
 
   const handleTestScript = async () => {
     const cleaned = appsScriptUrl.trim();
@@ -226,6 +360,120 @@ export function SettingsView({
           <Save className="w-4 h-4" />
           {saving ? 'সংরক্ষণ হচ্ছে...' : 'সেটিংস সংরক্ষণ করুন'}
         </button>
+      </div>
+
+      {/* Admin Telegram Bot Settings */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Bell className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+              Telegram Bot নোটিফিকেশন সেটআপ
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              নতুন কাস্টমার চ্যাট শুরু করলেই সাথে সাথে Telegram-এ নোটিফিকেশন আসবে এবং ফর্মে আলাদা বট না থাকলে এখানে সেভ করা বট ব্যবহার হবে।
+            </p>
+          </div>
+          <span
+            className={`text-[11px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap ${
+              tgEnvSource || (tgServerConfigured && tgEnabled)
+                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            {tgEnvSource
+              ? 'সার্ভার থেকে সক্রিয়'
+              : tgServerConfigured && tgEnabled
+              ? 'চালু আছে'
+              : 'সেটআপ করুন'}
+          </span>
+        </div>
+
+        <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={tgEnabled}
+            onChange={(e) => setTgEnabled(e.target.checked)}
+            className="w-4 h-4 rounded accent-teal-700"
+          />
+          নতুন লাইভ চ্যাট ও মেসেজে Instant Telegram নোটিফিকেশন চালু রাখুন
+        </label>
+
+        <div className="grid grid-cols-1 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Telegram Bot Token
+            </label>
+            <div className="relative">
+              <input
+                type={tgShowToken ? 'text' : 'password'}
+                value={tgBotToken}
+                onChange={(e) => setTgBotToken(e.target.value)}
+                placeholder="123456789:AA..."
+                autoComplete="off"
+                className="w-full pl-3.5 pr-10 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => setTgShowToken((v) => !v)}
+                aria-label={tgShowToken ? 'টোকেন লুকান' : 'টোকেন দেখুন'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                {tgShowToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Telegram Chat ID
+            </label>
+            <input
+              type="text"
+              value={tgChatId}
+              onChange={(e) => setTgChatId(e.target.value)}
+              placeholder="যেমন: 6081054558 অথবা @your_channel"
+              autoComplete="off"
+              className="w-full px-3.5 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+            />
+          </div>
+        </div>
+
+        {tgStatusMsg && (
+          <p
+            className={`text-xs ${
+              tgStatusMsg.ok
+                ? 'text-teal-700 dark:text-teal-400'
+                : 'text-red-600 dark:text-red-400'
+            }`}
+          >
+            {tgStatusMsg.text}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={handleSaveTelegram}
+            disabled={tgSaving}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold disabled:opacity-60"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {tgSaving ? 'সেভ হচ্ছে...' : 'Telegram সেভ করুন'}
+          </button>
+          <button
+            type="button"
+            onClick={handleTestTelegram}
+            disabled={tgTesting || !tgBotToken.trim() || !tgChatId.trim()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+            {tgTesting ? 'পাঠানো হচ্ছে...' : 'টেস্ট মেসেজ পাঠান'}
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+          সুরক্ষার জন্য বট টোকেন শুধুমাত্র অ্যাডমিন-প্রোটেক্টেড ডাটাবেজ ও সার্ভারেই সংরক্ষিত থাকে — ভিজিটররা এটি কখনো দেখতে পারবে না।
+        </p>
       </div>
 
       {/* Account Block */}

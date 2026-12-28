@@ -1387,7 +1387,16 @@ function createApp() {
       return;
     }
     const store = readTelegramStore();
-    const cfg = store[formId];
+    // Use per-form config if present; otherwise fall back to Admin Settings / env Telegram Bot
+    const perForm = store[formId];
+    const cfg = perForm ?? (store.livechat_alerts || (() => {
+      const envTok = String(process.env.LIVECHAT_TELEGRAM_BOT_TOKEN || '').trim();
+      const envCid = String(process.env.LIVECHAT_TELEGRAM_CHAT_ID || '').trim();
+      if (TELEGRAM_TOKEN_RE.test(envTok) && TELEGRAM_CHAT_ID_RE.test(envCid)) {
+        return { enabled: true, botToken: envTok, chatId: envCid, updatedAt: '' };
+      }
+      return undefined;
+    })());
     if (!cfg || !cfg.enabled || !TELEGRAM_TOKEN_RE.test(cfg.botToken) || !TELEGRAM_CHAT_ID_RE.test(cfg.chatId)) {
       res.json({ ok: true, skipped: true, reason: 'not_configured' });
       return;
@@ -1485,6 +1494,63 @@ function createApp() {
     { id: 'message', label: 'বার্তা (SMS)' },
     { id: 'form_title', label: 'ফর্ম / উৎস' },
   ];
+
+  const LIVE_CHAT_USERS_SHEET_TITLE = 'Live Chat Users';
+  const LIVE_CHAT_USERS_SHEET_FIELDS = [
+    { id: 'session_id', label: 'Session ID' },
+    { id: 'visitor_name', label: 'কাস্টমারের নাম' },
+    { id: 'contact', label: 'যোগাযোগ / আইডি / ফোন' },
+    { id: 'topic', label: 'বিষয় (Topic)' },
+    { id: 'first_message', label: 'প্রথম বার্তা' },
+    { id: 'form_title', label: 'ফর্ম / উৎস' },
+  ];
+  const loggedChatUserSessions = new Set<string>();
+
+  const sendLiveChatUserRowToAppsScript = async (opts: {
+    scriptUrl: string;
+    sessionId: string;
+    visitorName: string;
+    contact: string;
+    topic: string;
+    firstMessage: string;
+    formTitle: string;
+  }) => {
+    if (!APPS_SCRIPT_URL_RE.test(opts.scriptUrl)) {
+      throw new Error('অবৈধ Google Apps Script URL।');
+    }
+    const data: Record<string, string> = {
+      session_id: sanitizeCellValue(opts.sessionId.slice(0, 64)),
+      visitor_name: sanitizeCellValue(opts.visitorName.slice(0, 100)),
+      contact: sanitizeCellValue(opts.contact.slice(0, 120)),
+      topic: sanitizeCellValue(opts.topic.slice(0, 120)),
+      first_message: sanitizeCellValue(opts.firstMessage.slice(0, 1000)),
+      form_title: sanitizeCellValue(opts.formTitle.slice(0, 140)),
+    };
+    const fieldLabels: Record<string, string> = {};
+    for (const f of LIVE_CHAT_USERS_SHEET_FIELDS) fieldLabels[f.id] = f.label;
+
+    const payload = {
+      action: 'submit',
+      allowDuplicateUid: false,
+      sheetTitle: LIVE_CHAT_USERS_SHEET_TITLE,
+      formTitle: LIVE_CHAT_USERS_SHEET_TITLE,
+      fields: LIVE_CHAT_USERS_SHEET_FIELDS,
+      submission: {
+        id: sanitizeCellValue(`usr_${opts.sessionId}`),
+        uidValue: sanitizeCellValue(opts.sessionId),
+        displayDateTime: formatDhakaNow(),
+        status: 'pending',
+        data,
+        fieldLabels,
+      },
+    };
+
+    const result = await postToAppsScriptWithRetry(opts.scriptUrl, payload);
+    if (!result.ok || result.parsed?.ok === false) {
+      throw new Error(result.parsed?.error || 'Google Sheet-এ চ্যাট ইউজার লিস্ট জমা হয়নি।');
+    }
+    return result.parsed;
+  };
 
   const sendLiveChatRowToAppsScript = async (opts: {
     scriptUrl: string;
@@ -1606,7 +1672,33 @@ function createApp() {
     );
     const rowId = `lc_${Date.now().toString(36)}_${randomAlphaNum(6).toLowerCase()}`;
 
+    const isNewChat =
+      Boolean(req.body?.isNewChat) ||
+      messageType === 'new_chat' ||
+      (senderRaw === 'visitor' && !loggedChatUserSessions.has(sessionId));
+
     try {
+      let userListed = false;
+      if (isNewChat && !loggedChatUserSessions.has(sessionId)) {
+        if (loggedChatUserSessions.size > 5000) loggedChatUserSessions.clear();
+        loggedChatUserSessions.add(sessionId);
+        try {
+          const usrRes = await sendLiveChatUserRowToAppsScript({
+            scriptUrl,
+            sessionId,
+            visitorName: senderName,
+            contact,
+            topic,
+            firstMessage: text || (messageType === 'image' ? 'স্ক্রিনশট পাঠানো হয়েছে' : 'নতুন চ্যাট শুরু হয়েছে'),
+            formTitle,
+          });
+          userListed = !usrRes?.skipped;
+        } catch (usrErr: any) {
+          loggedChatUserSessions.delete(sessionId);
+          console.warn('Live chat user list sheet log failed:', usrErr?.message || 'unknown');
+        }
+      }
+
       const parsed = await sendLiveChatRowToAppsScript({
         scriptUrl,
         sheetTitle,
@@ -1621,7 +1713,14 @@ function createApp() {
         formTitle,
         status: senderRaw === 'agent' ? 'approved' : 'pending',
       });
-      res.json({ ok: true, logged: !parsed?.skipped, skipped: Boolean(parsed?.skipped), sheetTitle });
+      res.json({
+        ok: true,
+        logged: !parsed?.skipped,
+        skipped: Boolean(parsed?.skipped),
+        userListed,
+        sheetTitle,
+        usersSheetTitle: LIVE_CHAT_USERS_SHEET_TITLE,
+      });
     } catch (err: any) {
       console.warn('Live chat sheet log failed:', err?.message || 'unknown');
       res.status(502).json({ ok: false, error: err?.message || 'Google Sheet-এ SMS সেভ করা যায়নি।' });
@@ -1713,19 +1812,23 @@ function createApp() {
   };
 
   const resolveLiveChatTelegramConfig = () => {
+    const stored = readTelegramStore().livechat_alerts;
+    if (stored) {
+      if (
+        stored.enabled &&
+        TELEGRAM_TOKEN_RE.test(stored.botToken) &&
+        TELEGRAM_CHAT_ID_RE.test(stored.chatId)
+      ) {
+        return { enabled: true, botToken: stored.botToken, chatId: stored.chatId, source: 'saved' as const };
+      }
+      if (!stored.enabled) {
+        return { enabled: false, botToken: '', chatId: '', source: 'saved' as const };
+      }
+    }
     const envToken = String(process.env.LIVECHAT_TELEGRAM_BOT_TOKEN || '').trim();
     const envChatId = String(process.env.LIVECHAT_TELEGRAM_CHAT_ID || '').trim();
     if (TELEGRAM_TOKEN_RE.test(envToken) && TELEGRAM_CHAT_ID_RE.test(envChatId)) {
       return { enabled: true, botToken: envToken, chatId: envChatId, source: 'env' as const };
-    }
-    const stored = readTelegramStore().livechat_alerts;
-    if (
-      stored &&
-      stored.enabled &&
-      TELEGRAM_TOKEN_RE.test(stored.botToken) &&
-      TELEGRAM_CHAT_ID_RE.test(stored.chatId)
-    ) {
-      return { enabled: true, botToken: stored.botToken, chatId: stored.chatId, source: 'saved' as const };
     }
     return { enabled: false, botToken: '', chatId: '', source: 'none' as const };
   };
@@ -2156,7 +2259,7 @@ function createApp() {
     const visitorContact = String(req.body?.visitorContact || '').trim().slice(0, 120);
     const topic = String(req.body?.topic || '').trim().slice(0, 120);
     const messageType = String(req.body?.messageType || 'text').trim().slice(0, 24);
-    const isNewChat = Boolean(req.body?.isNewChat);
+    const isNewChat = Boolean(req.body?.isNewChat) || messageType === 'new_chat';
     const text = String(req.body?.text || '').trim().slice(0, 1500);
 
     // Track session so /send <n> works even if admin replies later
@@ -2169,6 +2272,7 @@ function createApp() {
     });
 
     if (!resolved.enabled) {
+      console.warn('Live chat Telegram alert skipped: Telegram Bot Token / Chat ID not configured in Admin Settings.');
       res.json({ ok: true, skipped: true, reason: 'not_configured' });
       return;
     }

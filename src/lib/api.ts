@@ -777,13 +777,14 @@ export async function logLiveChatSmsToSheet(params: {
   visitorContact?: string;
   topic?: string;
   messageType?: string;
+  isNewChat?: boolean;
   text: string;
   driveUrl?: string;
   formTitle?: string;
   sheetSyncEnabled?: boolean;
   sheetTitle?: string;
   appsScriptUrl?: string;
-}): Promise<{ ok: boolean; logged?: boolean; skipped?: boolean }> {
+}): Promise<{ ok: boolean; logged?: boolean; skipped?: boolean; userListed?: boolean }> {
   try {
     const res = await fetch('/api/livechat/sheets/log', {
       method: 'POST',
@@ -793,7 +794,12 @@ export async function logLiveChatSmsToSheet(params: {
     });
     const data = await tryParseJson(res);
     if (res.ok && data) {
-      return { ok: Boolean(data.ok), logged: Boolean(data.logged), skipped: Boolean(data.skipped) };
+      return {
+        ok: Boolean(data.ok),
+        logged: Boolean(data.logged),
+        skipped: Boolean(data.skipped),
+        userListed: Boolean(data.userListed),
+      };
     }
     return { ok: false };
   } catch {

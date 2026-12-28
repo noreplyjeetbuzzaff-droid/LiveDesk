@@ -530,7 +530,7 @@ export function LiveChatWidgetView({
         visitorContact: prechatContact.trim(),
         topic: 'অনলাইন কাস্টমার সার্ভিস',
         text: msg,
-        messageType: 'text',
+        messageType: 'new_chat',
         isNewChat: true,
       }).catch(() => {});
 
@@ -543,6 +543,7 @@ export function LiveChatWidgetView({
         visitorContact: prechatContact.trim(),
         topic: 'অনলাইন কাস্টমার সার্ভিস',
         messageType: 'new_chat',
+        isNewChat: true,
         text: msg,
         formTitle,
         sheetSyncEnabled: latestSettings.sheetSyncEnabled !== false,

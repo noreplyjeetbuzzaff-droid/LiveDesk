@@ -1810,6 +1810,7 @@ export default function App() {
               onToggleTheme={() => setDarkMode((v) => !v)}
               onSaveSettings={handleSaveSettings}
               onLogout={() => handleLogout()}
+              onNotify={notify}
             />
           )}
         </main>
