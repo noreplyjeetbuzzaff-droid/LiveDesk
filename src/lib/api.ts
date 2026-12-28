@@ -554,18 +554,48 @@ export async function uploadImageToGoogleDrive(params: {
         folderName: params.folderName || 'FormFlow Images',
       }),
     });
-    const data = await tryParseJson(res);
-    if (res.ok && data?.ok && data?.url) {
-      return { ok: true, url: String(data.url), fileId: String(data.fileId || '') };
+    if (res.status !== 404 && res.status !== 405) {
+      const data = await tryParseJson(res);
+      if (res.ok && data?.ok && data?.url) {
+        return { ok: true, url: String(data.url), fileId: String(data.fileId || '') };
+      }
+      if (data) {
+        return {
+          ok: false,
+          needsScriptUpdate: Boolean(data?.needsScriptUpdate || res.status === 501),
+          error: data?.error || 'Google Drive-এ ছবি আপলোড করা যায়নি।',
+        };
+      }
+    }
+  } catch {
+    // Fall through to direct Apps Script upload (works on static Vercel hosting)
+  }
+
+  try {
+    const directData = await callAppsScript(
+      {
+        action: 'upload_image',
+        dataUrl: params.dataUrl,
+        fileName: params.fileName,
+        mimeType: params.mimeType || 'image/jpeg',
+        folderName: params.folderName || 'FormFlow Images',
+      },
+      targetUrl,
+    );
+    if (directData?.ok && directData?.url) {
+      return { ok: true, url: String(directData.url), fileId: String(directData.fileId || '') };
     }
     return {
       ok: false,
-      needsScriptUpdate: Boolean(data?.needsScriptUpdate || res.status === 501),
-      error: data?.error || 'Google Drive-এ ছবি আপলোড করা যায়নি।',
+      needsScriptUpdate: String(directData?.error || '').toLowerCase().includes('unknown action'),
+      error: directData?.error || 'Google Drive-এ ছবি আপলোড করা যায়নি।',
     };
-  } catch {
-    // Non-fatal fallback for static runtime
-    return { ok: false, error: 'Google Drive সংযোগ ব্যর্থ হয়েছে।' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      needsScriptUpdate: String(err?.message || '').toLowerCase().includes('unknown action'),
+      error: err?.message || 'Google Drive সংযোগ ব্যর্থ হয়েছে।',
+    };
   }
 }
 
@@ -770,6 +800,31 @@ export async function syncLiveChatSheetConfigToServer(params: {
   }
 }
 
+const LIVE_CHAT_USERS_TAB_FIELDS = [
+  { id: 'session_id', label: 'Session ID' },
+  { id: 'visitor_name', label: 'কাস্টমারের নাম' },
+  { id: 'contact', label: 'যোগাযোগ / আইডি / ফোন' },
+  { id: 'topic', label: 'বিষয় (Topic)' },
+  { id: 'first_message', label: 'প্রথম বার্তা' },
+  { id: 'form_title', label: 'ফর্ম / উৎস' },
+];
+
+const LIVE_CHAT_SMS_TAB_FIELDS = [
+  { id: 'session_id', label: 'Session ID' },
+  { id: 'sender', label: 'প্রেরক (Sender)' },
+  { id: 'sender_name', label: 'নাম (Name)' },
+  { id: 'contact', label: 'যোগাযোগ / আইডি' },
+  { id: 'topic', label: 'বিষয় (Topic)' },
+  { id: 'message_type', label: 'ধরন (Type)' },
+  { id: 'message', label: 'বার্তা (SMS)' },
+  { id: 'form_title', label: 'ফর্ম / উৎস' },
+];
+
+function sanitizeSheetCellLocal(raw: string): string {
+  const s = String(raw || '').trim();
+  return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}
+
 export async function logLiveChatSmsToSheet(params: {
   sessionId: string;
   sender: 'visitor' | 'agent' | 'system';
@@ -785,6 +840,9 @@ export async function logLiveChatSmsToSheet(params: {
   sheetTitle?: string;
   appsScriptUrl?: string;
 }): Promise<{ ok: boolean; logged?: boolean; skipped?: boolean; userListed?: boolean }> {
+  if (params.sheetSyncEnabled === false) {
+    return { ok: true, skipped: true };
+  }
   try {
     const res = await fetch('/api/livechat/sheets/log', {
       method: 'POST',
@@ -792,16 +850,117 @@ export async function logLiveChatSmsToSheet(params: {
       keepalive: true,
       body: JSON.stringify(params),
     });
-    const data = await tryParseJson(res);
-    if (res.ok && data) {
-      return {
-        ok: Boolean(data.ok),
-        logged: Boolean(data.logged),
-        skipped: Boolean(data.skipped),
-        userListed: Boolean(data.userListed),
-      };
+    if (res.status !== 404 && res.status !== 405) {
+      const data = await tryParseJson(res);
+      if (res.ok && data) {
+        return {
+          ok: Boolean(data.ok),
+          logged: Boolean(data.logged),
+          skipped: Boolean(data.skipped),
+          userListed: Boolean(data.userListed),
+        };
+      }
+      if (data?.ok === false) {
+        return { ok: false };
+      }
     }
-    return { ok: false };
+  } catch {
+    // Fall through to direct Apps Script logging (e.g. static Vercel hosting)
+  }
+
+  try {
+    const targetUrl = resolveAppsScriptUrl(params.appsScriptUrl);
+    const sheetTitle = String(params.sheetTitle || 'Live Chat SMS').trim() || 'Live Chat SMS';
+    const senderLabel =
+      params.sender === 'agent'
+        ? 'এজেন্ট (Admin)'
+        : params.sender === 'system'
+        ? 'সিস্টেম / অটো ফর্ম'
+        : 'কাস্টমার';
+    const safeDriveUrl =
+      params.driveUrl && /^https:\/\/(drive\.google\.com|lh3\.googleusercontent\.com)\//.test(params.driveUrl)
+        ? params.driveUrl
+        : '';
+    const messageText = safeDriveUrl
+      ? `${String(params.text || 'স্ক্রিনশট পাঠানো হয়েছে').trim()}\n${safeDriveUrl}`.slice(0, 1800)
+      : String(params.text || '').trim().slice(0, 1800);
+    const displayDateTime = formatDhakaDateTime(new Date());
+    const isNewChat = Boolean(params.isNewChat) || params.messageType === 'new_chat';
+
+    let userListed = false;
+    if (isNewChat) {
+      const userLabels: Record<string, string> = {};
+      for (const f of LIVE_CHAT_USERS_TAB_FIELDS) userLabels[f.id] = f.label;
+      try {
+        const usrRes = await callAppsScript(
+          {
+            action: 'submit',
+            allowDuplicateUid: false,
+            sheetTitle: 'Live Chat Users',
+            formTitle: 'Live Chat Users',
+            fields: LIVE_CHAT_USERS_TAB_FIELDS,
+            submission: {
+              id: `usr_${params.sessionId}`,
+              uidValue: params.sessionId,
+              displayDateTime,
+              status: 'pending',
+              data: {
+                session_id: sanitizeSheetCellLocal(params.sessionId.slice(0, 64)),
+                visitor_name: sanitizeSheetCellLocal(String(params.senderName || 'কাস্টমার').slice(0, 100)),
+                contact: sanitizeSheetCellLocal(String(params.visitorContact || '').slice(0, 120)),
+                topic: sanitizeSheetCellLocal(String(params.topic || 'সাধারণ সাপোর্ট').slice(0, 120)),
+                first_message: sanitizeSheetCellLocal(messageText.slice(0, 1000) || 'নতুন চ্যাট শুরু হয়েছে'),
+                form_title: sanitizeSheetCellLocal(String(params.formTitle || 'লাইভ চ্যাট').slice(0, 140)),
+              },
+              fieldLabels: userLabels,
+            },
+          },
+          targetUrl,
+        );
+        userListed = Boolean(usrRes?.ok && !usrRes?.skipped);
+      } catch {
+        // continue logging SMS row even if user list tab hits transient lock
+      }
+    }
+
+    const smsLabels: Record<string, string> = {};
+    for (const f of LIVE_CHAT_SMS_TAB_FIELDS) smsLabels[f.id] = f.label;
+    const rowId = `lc_${Date.now().toString(36)}_${randomChars('abcdefghijklmnopqrstuvwxyz0123456789', 6)}`;
+    const smsRes = await callAppsScript(
+      {
+        action: 'submit',
+        allowDuplicateUid: true,
+        sheetTitle,
+        formTitle: sheetTitle,
+        fields: LIVE_CHAT_SMS_TAB_FIELDS,
+        submission: {
+          id: rowId,
+          uidValue: rowId,
+          displayDateTime,
+          status: params.sender === 'agent' ? 'approved' : 'pending',
+          data: {
+            session_id: sanitizeSheetCellLocal(params.sessionId.slice(0, 64)),
+            sender: sanitizeSheetCellLocal(senderLabel),
+            sender_name: sanitizeSheetCellLocal(String(params.senderName || 'কাস্টমার').slice(0, 100)),
+            contact: sanitizeSheetCellLocal(String(params.visitorContact || '').slice(0, 120)),
+            topic: sanitizeSheetCellLocal(String(params.topic || 'সাধারণ সাপোর্ট').slice(0, 120)),
+            message_type: sanitizeSheetCellLocal(String(params.messageType || 'text').slice(0, 32)),
+            message: sanitizeSheetCellLocal(
+              messageText || (params.messageType === 'image' ? 'স্ক্রিনশট পাঠানো হয়েছে' : ''),
+            ),
+            form_title: sanitizeSheetCellLocal(String(params.formTitle || 'লাইভ চ্যাট').slice(0, 140)),
+          },
+          fieldLabels: smsLabels,
+        },
+      },
+      targetUrl,
+    );
+    return {
+      ok: Boolean(smsRes?.ok),
+      logged: Boolean(smsRes?.ok && !smsRes?.skipped),
+      skipped: Boolean(smsRes?.skipped),
+      userListed,
+    };
   } catch {
     return { ok: false };
   }
@@ -817,13 +976,58 @@ export async function testLiveChatSheetConnection(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
-    const data = await tryParseJson(res);
-    if (res.ok && data?.ok) {
-      return { ok: true, sheetTitle: data.sheetTitle };
+    if (res.status !== 404 && res.status !== 405) {
+      const data = await tryParseJson(res);
+      if (data && typeof data.ok === 'boolean') {
+        if (res.ok && data.ok) {
+          return { ok: true, sheetTitle: data.sheetTitle };
+        }
+        return { ok: false, error: data?.error || 'Google Sheet টেস্ট সারি পাঠানো যায়নি।' };
+      }
     }
-    return { ok: false, error: data?.error || 'Google Sheet টেস্ট সারি পাঠানো যায়নি।' };
   } catch {
-    return { ok: false, error: 'সার্ভারে সংযোগ করা যায়নি।' };
+    // Fall through to direct Apps Script test (e.g. static Vercel hosting)
+  }
+
+  try {
+    const targetUrl = resolveAppsScriptUrl(params.appsScriptUrl);
+    const sheetTitle = String(params.sheetTitle || 'Live Chat SMS').trim() || 'Live Chat SMS';
+    const smsLabels: Record<string, string> = {};
+    for (const f of LIVE_CHAT_SMS_TAB_FIELDS) smsLabels[f.id] = f.label;
+    const rowId = `lctest_${Date.now().toString(36)}`;
+    const directRes = await callAppsScript(
+      {
+        action: 'submit',
+        allowDuplicateUid: true,
+        sheetTitle,
+        formTitle: sheetTitle,
+        fields: LIVE_CHAT_SMS_TAB_FIELDS,
+        submission: {
+          id: rowId,
+          uidValue: rowId,
+          displayDateTime: formatDhakaDateTime(new Date()),
+          status: 'approved',
+          data: {
+            session_id: 'TEST_SESSION',
+            sender: 'সিস্টেম টেস্ট',
+            sender_name: 'Admin Test',
+            contact: '—',
+            topic: 'Google Sheet সংযোগ যাচাই',
+            message_type: 'text',
+            message: 'লাইভ চ্যাট SMS Google Sheet সংযোগ সফল হয়েছে!',
+            form_title: 'Live Chat Test',
+          },
+          fieldLabels: smsLabels,
+        },
+      },
+      targetUrl,
+    );
+    if (directRes?.ok) {
+      return { ok: true, sheetTitle };
+    }
+    return { ok: false, error: directRes?.error || 'Google Sheet টেস্ট সারি পাঠানো যায়নি।' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'সার্ভারে সংযোগ করা যায়নি।' };
   }
 }
 

@@ -472,7 +472,7 @@ export function SettingsView({
           </button>
         </div>
         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-          সুরক্ষার জন্য বট টোকেন শুধুমাত্র অ্যাডমিন-প্রোটেক্টেড ডাটাবেজ ও সার্ভারেই সংরক্ষিত থাকে — ভিজিটররা এটি কখনো দেখতে পারবে না।
+          সুরক্ষার জন্য বট টোকেন শুধুমাত্র অ্যাডমিন-প্রোটেক্টেড ডাটাবেজ ও সার্ভারেই সংরক্ষিত থাকে — ভিজিটররা এটি কখনো দেখতে পারবে না। Vercel-এ লাইভ সাইটের জন্য Project Settings → Environment Variables-এ <span className="font-mono">LIVECHAT_TELEGRAM_BOT_TOKEN</span> ও <span className="font-mono">LIVECHAT_TELEGRAM_CHAT_ID</span> যুক্ত করে Redeploy করুন।
         </p>
       </div>
 
