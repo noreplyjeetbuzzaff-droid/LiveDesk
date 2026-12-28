@@ -259,3 +259,11 @@ export function compressImageToDataUrl(
     reader.readAsDataURL(file);
   });
 }
+
+export function cleanSubmitButtonLabel(raw?: string): string {
+  const txt = String(raw || '').trim();
+  if (!txt) return 'Submit';
+  if (/অর্ডার|পেমেন্ট|order|payment/i.test(txt)) return 'Submit';
+  return txt;
+}
+

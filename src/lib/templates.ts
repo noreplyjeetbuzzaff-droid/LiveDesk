@@ -227,7 +227,7 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     description: 'Order ID, Confirm UID যাচাই, ডেলিভারি ঠিকানা ও পেমেন্ট স্ক্রিনশটসহ সম্পূর্ণ অর্ডার ফর্ম।',
     primaryColor: '#1D6FD8',
     headerStyle: 'portal',
-    buttonLabel: 'অর্ডার নিশ্চিত করুন',
+    buttonLabel: 'Submit',
     bannerSubtitle: 'নির্ভুল তথ্য দিয়ে দ্রুত অর্ডার সম্পন্ন করুন',
     successMessage: 'আপনার অর্ডারটি সফলভাবে গৃহীত হয়েছে! অর্ডার আইডিটি সংরক্ষণ করুন।',
     uidConfig: {
@@ -918,7 +918,7 @@ export const FORM_TEMPLATES: FormTemplate[] = [
     description: 'Order ID, ভেরিফিকেশন পাসওয়ার্ড/পিন ম্যাচিং, ট্রানজেকশন আইডি ও পেমেন্ট স্ক্রিনশটসহ নিরাপদ যাচাই ফর্ম।',
     primaryColor: '#1D6FD8',
     headerStyle: 'portal',
-    buttonLabel: 'অর্ডার ও পেমেন্ট কনফার্ম করুন',
+    buttonLabel: 'Submit',
     bannerSubtitle: 'অর্ডার নিশ্চিত করতে আপনার ভেরিফিকেশন পিন ও পেমেন্ট তথ্য দিন',
     successMessage: 'তথ্য যাচাই চলছে, অনুগ্রহ করে অপেক্ষা করুন।',
     uidConfig: {

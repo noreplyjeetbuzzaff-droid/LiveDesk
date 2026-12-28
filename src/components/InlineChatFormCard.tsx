@@ -25,6 +25,7 @@ import {
   savePublicSubmission,
 } from '../lib/firestoreService';
 import {
+  cleanSubmitButtonLabel,
   compressImageToDataUrl,
   generateSafeSlug,
   validateAllFormFields,
@@ -659,12 +660,8 @@ export function InlineChatFormCard({
           style={{ backgroundColor: cardAccent }}
         >
           {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-          {form.design?.buttonLabel || 'সাবমিট করুন'}
+          {cleanSubmitButtonLabel(form.design?.buttonLabel)}
         </button>
-
-        <p className="text-[12px] text-center text-slate-600 leading-snug pt-0.5">
-          সব তথ্য সঠিকভাবে পূরণ করে <span className="font-semibold text-slate-800">Submit</span> বাটনে ক্লিক করুন।
-        </p>
       </form>
     </div>
   );

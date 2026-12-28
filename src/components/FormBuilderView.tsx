@@ -39,7 +39,7 @@ import {
   fetchFormTelegramConfig,
   saveFormTelegramConfig,
 } from '../lib/firestoreService';
-import { generateSafeSlug } from '../lib/validation';
+import { cleanSubmitButtonLabel, generateSafeSlug } from '../lib/validation';
 import type {
   AutoIdCategory,
   DynamicForm,
@@ -733,7 +733,7 @@ export function FormBuilderView({
                   style={{ backgroundColor: form.design.primaryColor || '#1D6FD8' }}
                   className="w-full h-9 sm:h-10 rounded-lg text-white text-[10px] font-semibold opacity-95"
                 >
-                  {form.design.buttonLabel || 'অর্ডার ও পেমেন্ট কনফার্ম করুন'}
+                  {cleanSubmitButtonLabel(form.design.buttonLabel)}
                 </button>
               </div>
             ) : (

@@ -25,7 +25,7 @@ import {
   resolvePublicFormBySlug,
   savePublicSubmission,
 } from '../lib/firestoreService';
-import { generateSafeSlug, validateAllFormFields } from '../lib/validation';
+import { cleanSubmitButtonLabel, generateSafeSlug, validateAllFormFields } from '../lib/validation';
 import type {
   DynamicForm,
   FileAttachmentMeta,
@@ -952,12 +952,8 @@ export function PublicFormView({
                     style={{ backgroundColor: accent }}
                     className="w-full h-10 sm:h-11 px-4 rounded-lg text-white text-[10px] font-semibold shadow-sm transition-opacity hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
                   >
-                    {submitting ? 'অর্ডার যাচাই হচ্ছে...' : form.design.buttonLabel || 'অর্ডার ও পেমেন্ট কনফার্ম করুন'}
+                    {submitting ? 'যাচাই হচ্ছে...' : cleanSubmitButtonLabel(form.design.buttonLabel)}
                   </button>
-
-                  <p className="text-[13px] text-center font-medium text-slate-700 leading-snug">
-                    সব তথ্য সঠিকভাবে পূরণ করে উপরের <span className="font-bold text-slate-900">Submit</span> বাটনে ক্লিক করুন।
-                  </p>
 
                   {/* Guidance & security info moved below submit button at 13px */}
                   <div className="rounded-xl border border-blue-100 bg-blue-50/70 px-3.5 py-3 space-y-1">
