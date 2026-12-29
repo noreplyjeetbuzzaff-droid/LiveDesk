@@ -167,15 +167,43 @@ export function formatChatDateLabel(value: any): string {
 // ------------------------------------------------------------------
 // Branding / Settings
 // ------------------------------------------------------------------
-export async function fetchLiveChatSettings(): Promise<LiveChatSettings> {
-  const path = `liveChatSettings/${LIVE_CHAT_CONFIG_ID}`;
+export function sanitizeChatBrandSlug(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_\-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 48);
+}
+
+export function normalizeChatConfigId(raw?: string): string {
+  const cleaned = sanitizeChatBrandSlug(raw || '');
+  if (!cleaned || cleaned === LIVE_CHAT_CONFIG_ID) return LIVE_CHAT_CONFIG_ID;
+  return /^[a-zA-Z0-9_\-]{2,64}$/.test(cleaned) ? cleaned : LIVE_CHAT_CONFIG_ID;
+}
+
+export async function fetchLiveChatSettings(configId = LIVE_CHAT_CONFIG_ID): Promise<LiveChatSettings> {
+  const safeId = normalizeChatConfigId(configId);
   try {
-    const snap = await getDoc(doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID));
-    if (!snap.exists()) return DEFAULT_LIVE_CHAT_SETTINGS;
+    const snap = await getDoc(doc(db, 'liveChatSettings', safeId));
+    if (!snap.exists()) {
+      if (safeId !== LIVE_CHAT_CONFIG_ID) {
+        const defSnap = await getDoc(doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID));
+        if (defSnap.exists()) {
+          return {
+            ...DEFAULT_LIVE_CHAT_SETTINGS,
+            ...(defSnap.data() as Partial<LiveChatSettings>),
+            id: LIVE_CHAT_CONFIG_ID,
+          };
+        }
+      }
+      return DEFAULT_LIVE_CHAT_SETTINGS;
+    }
     return {
       ...DEFAULT_LIVE_CHAT_SETTINGS,
       ...(snap.data() as Partial<LiveChatSettings>),
-      id: LIVE_CHAT_CONFIG_ID,
+      id: safeId,
     };
   } catch {
     return DEFAULT_LIVE_CHAT_SETTINGS;
@@ -184,24 +212,65 @@ export async function fetchLiveChatSettings(): Promise<LiveChatSettings> {
 
 export function subscribeLiveChatSettings(
   onUpdate: (settings: LiveChatSettings) => void,
+  configId = LIVE_CHAT_CONFIG_ID,
 ): Unsubscribe {
+  const safeId = normalizeChatConfigId(configId);
   return onSnapshot(
-    doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID),
+    doc(db, 'liveChatSettings', safeId),
     (snap) => {
       if (!snap.exists()) {
+        if (safeId !== LIVE_CHAT_CONFIG_ID) {
+          fetchLiveChatSettings(LIVE_CHAT_CONFIG_ID).then(onUpdate).catch(() => onUpdate(DEFAULT_LIVE_CHAT_SETTINGS));
+          return;
+        }
         onUpdate(DEFAULT_LIVE_CHAT_SETTINGS);
         return;
       }
       onUpdate({
         ...DEFAULT_LIVE_CHAT_SETTINGS,
         ...(snap.data() as Partial<LiveChatSettings>),
-        id: LIVE_CHAT_CONFIG_ID,
+        id: safeId,
       });
     },
     () => {
       // non-fatal fallback keeps previous settings
     },
   );
+}
+
+export async function listLiveChatProfiles(): Promise<LiveChatSettings[]> {
+  const path = 'liveChatSettings';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    const list = snap.docs.map((d) => ({
+      ...DEFAULT_LIVE_CHAT_SETTINGS,
+      ...(d.data() as Partial<LiveChatSettings>),
+      id: d.id,
+    }));
+    const hasDefault = list.some((p) => p.id === LIVE_CHAT_CONFIG_ID);
+    const merged = hasDefault ? list : [DEFAULT_LIVE_CHAT_SETTINGS, ...list];
+    return merged.sort((a, b) => {
+      if (a.id === LIVE_CHAT_CONFIG_ID) return -1;
+      if (b.id === LIVE_CHAT_CONFIG_ID) return 1;
+      return a.brandTitle.localeCompare(b.brandTitle);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+    return [DEFAULT_LIVE_CHAT_SETTINGS];
+  }
+}
+
+export async function deleteLiveChatProfile(configId: string): Promise<void> {
+  const safeId = normalizeChatConfigId(configId);
+  if (safeId === LIVE_CHAT_CONFIG_ID) {
+    throw new Error('ডিফল্ট লাইভ চ্যাট লিংক ডিলিট করা যাবে না।');
+  }
+  const path = `liveChatSettings/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'liveChatSettings', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export function matchAutoFormRule(
@@ -234,8 +303,12 @@ function sanitizeSheetTitleLocal(raw: string): string {
   return cleaned || 'Live Chat SMS';
 }
 
-export async function saveLiveChatSettings(settings: Omit<LiveChatSettings, 'id' | 'updatedAt'>): Promise<void> {
-  const path = `liveChatSettings/${LIVE_CHAT_CONFIG_ID}`;
+export async function saveLiveChatSettings(
+  settings: Omit<LiveChatSettings, 'id' | 'updatedAt'>,
+  configId = LIVE_CHAT_CONFIG_ID,
+): Promise<void> {
+  const safeId = normalizeChatConfigId(configId);
+  const path = `liveChatSettings/${safeId}`;
   const cleanRules: AutoFormRule[] = Array.isArray(settings.autoFormRules)
     ? settings.autoFormRules
         .filter((r) => r && r.formSlug && /^[a-zA-Z0-9_\-]{2,64}$/.test(r.formSlug))
@@ -253,8 +326,8 @@ export async function saveLiveChatSettings(settings: Omit<LiveChatSettings, 'id'
   const safeWelcomeSlug = /^[a-zA-Z0-9_\-]{2,64}$/.test(welcomeSlug) ? welcomeSlug : '';
 
   try {
-    await setDoc(doc(db, 'liveChatSettings', LIVE_CHAT_CONFIG_ID), {
-      id: LIVE_CHAT_CONFIG_ID,
+    await setDoc(doc(db, 'liveChatSettings', safeId), {
+      id: safeId,
       brandTitle: (settings.brandTitle || 'Cv666').trim().slice(0, 80),
       agentLabel: (settings.agentLabel || 'Live Agent').trim().slice(0, 80),
       welcomeHeading: (settings.welcomeHeading || 'স্বাগতম').trim().slice(0, 140),

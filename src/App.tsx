@@ -105,11 +105,29 @@ function isAdminRouteFromLocation(): boolean {
   return path === '/admin24' || path.endsWith('/admin24') || hash === '/admin24';
 }
 
+function parseLiveChatBrandFromLocation(): string | null {
+  const pathMatch = window.location.pathname.match(/^\/live-chat\/([a-zA-Z0-9_\-]+)\/?$/);
+  if (pathMatch) return pathMatch[1].toLowerCase();
+  const hashMatch = window.location.hash.match(/^#\/?live-chat\/([a-zA-Z0-9_\-]+)\/?$/);
+  if (hashMatch) return hashMatch[1].toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const qBrand = params.get('brand');
+  if (qBrand && /^[a-zA-Z0-9_\-]{2,64}$/.test(qBrand)) return qBrand.toLowerCase();
+  return null;
+}
+
 function isLiveChatRouteFromLocation(): boolean {
   const path = window.location.pathname.replace(/\/+$/, '');
   const hash = window.location.hash.replace(/\/+$/, '').replace(/^#\/?/, '/');
   const params = new URLSearchParams(window.location.search);
-  return path === '/live-chat' || path.endsWith('/live-chat') || hash === '/live-chat' || params.get('chat') === '1';
+  return (
+    path === '/live-chat' ||
+    path.endsWith('/live-chat') ||
+    path.includes('/live-chat/') ||
+    hash === '/live-chat' ||
+    hash.startsWith('/live-chat/') ||
+    params.get('chat') === '1'
+  );
 }
 
 const NAV_ITEMS: Array<{
@@ -175,6 +193,7 @@ export default function App() {
   const [publicSlug, setPublicSlug] = useState<string | null>(() => parsePublicSlugFromLocation());
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isAdminRouteFromLocation());
   const [isLiveChatRoute, setIsLiveChatRoute] = useState<boolean>(() => isLiveChatRouteFromLocation());
+  const [liveChatBrand, setLiveChatBrand] = useState<string | null>(() => parseLiveChatBrandFromLocation());
   const [liveChatUnread, setLiveChatUnread] = useState<number>(0);
 
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -254,6 +273,7 @@ export default function App() {
       setPublicSlug(parsePublicSlugFromLocation());
       setIsAdminRoute(isAdminRouteFromLocation());
       setIsLiveChatRoute(isLiveChatRouteFromLocation());
+      setLiveChatBrand(parseLiveChatBrandFromLocation());
     };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('hashchange', syncRoute);
@@ -270,8 +290,11 @@ export default function App() {
     setIsLiveChatRoute(false);
   };
 
-  const navigateToLiveChat = () => {
-    window.history.pushState({}, '', '/live-chat');
+  const navigateToLiveChat = (brandSlug?: string) => {
+    const clean = brandSlug && brandSlug !== 'default' ? brandSlug.trim().toLowerCase() : '';
+    const targetUrl = clean ? `/live-chat?brand=${encodeURIComponent(clean)}` : '/live-chat';
+    window.history.pushState({}, '', targetUrl);
+    setLiveChatBrand(clean || null);
     setIsLiveChatRoute(true);
     setPublicSlug(null);
     setIsAdminRoute(false);
@@ -1289,7 +1312,8 @@ export default function App() {
   if (isLiveChatRoute) {
     return (
       <LiveChatWidgetView
-        scopeKey="standalone"
+        scopeKey={liveChatBrand ? `brand_${liveChatBrand}` : 'standalone'}
+        brandSlug={liveChatBrand || undefined}
         formTitle="লাইভ সাপোর্ট চ্যাট"
         currentUser={user}
         darkMode={darkMode}
@@ -1806,9 +1830,11 @@ export default function App() {
             <SettingsView
               user={user}
               settings={settings}
+              forms={forms}
               darkMode={darkMode}
               onToggleTheme={() => setDarkMode((v) => !v)}
               onSaveSettings={handleSaveSettings}
+              onOpenLiveChatLink={navigateToLiveChat}
               onLogout={() => handleLogout()}
               onNotify={notify}
             />

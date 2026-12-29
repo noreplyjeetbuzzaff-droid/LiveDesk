@@ -1,50 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Bell,
   Check,
   Copy,
   ExternalLink,
-  Eye,
-  EyeOff,
-  FileSpreadsheet,
   FileText,
   Globe,
   Info,
   Loader2,
   MessageCircle,
-  Palette,
-  Plus,
   Printer,
   RotateCcw,
   Search,
   Send,
-  Settings,
   Smile,
   Trash2,
   Upload,
   X,
   XCircle,
-  Zap,
 } from 'lucide-react';
-import { getAgentAvatarForSeed, pickRandomAgentAvatars } from '../lib/agentAvatars';
+import { getAgentAvatarForSeed } from '../lib/agentAvatars';
 import {
   ackTelegramFormCommand,
-  checkLiveChatTelegramStatus,
   logLiveChatSmsToSheet,
   pollTelegramFormCommandsForAdmin,
   saveTelegramConfigToServer,
   syncLiveChatSheetConfigToServer,
   syncTelegramPublicFormsToServer,
-  testLiveChatSheetConnection,
-  testTelegramNotification,
   uploadImageToGoogleDrive,
 } from '../lib/api';
-import { APPS_SCRIPT_DRIVE_SHEETS_CODE } from '../lib/appsScriptTemplate';
-import {
-  fetchFormTelegramConfig,
-  saveFormTelegramConfig,
-} from '../lib/firestoreService';
+import { fetchFormTelegramConfig } from '../lib/firestoreService';
 import {
   ADMIN_QUICK_REPLIES,
   closeLiveChatSession,
@@ -55,7 +40,6 @@ import {
   formatChatDateLabel,
   formatChatTimeShort,
   markChatReadByAdmin,
-  saveLiveChatSettings,
   sendLiveChatMessage,
   setLiveChatTyping,
   subscribeAdminLiveChats,
@@ -64,7 +48,6 @@ import {
 } from '../lib/liveChatService';
 import { compressImageToDataUrl } from '../lib/validation';
 import type {
-  AutoFormRule,
   DynamicForm,
   LiveChatMessage,
   LiveChatSession,
@@ -128,30 +111,9 @@ export function AdminLiveChatView({
   const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<LiveChatMessage | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
 
-  const [rightPanelTab, setRightPanelTab] = useState<'autoform' | 'design' | 'settings'>('autoform');
-  const [showMobileRightPanel, setShowMobileRightPanel] = useState(false);
   const [showInfoPanel, setShowInfoPanel] = useState(false);
 
   const [settings, setSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
-  const [draftSettings, setDraftSettings] = useState<LiveChatSettings>(DEFAULT_LIVE_CHAT_SETTINGS);
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [savingAutoForm, setSavingAutoForm] = useState(false);
-
-  const [newRuleKeywords, setNewRuleKeywords] = useState('');
-  const [newRuleFormSlug, setNewRuleFormSlug] = useState('');
-  const [newRulePrompt, setNewRulePrompt] = useState('');
-
-  // Live Chat Telegram Alerts config (persisted in admin-only /formSecrets/livechat_alerts)
-  const [tgEnabled, setTgEnabled] = useState(false);
-  const [tgToken, setTgToken] = useState('');
-  const [tgChatId, setTgChatId] = useState('');
-  const [tgShowToken, setTgShowToken] = useState(false);
-  const [tgSaving, setTgSaving] = useState(false);
-  const [tgTesting, setTgTesting] = useState(false);
-  const [tgEnvActive, setTgEnvActive] = useState(false);
-  const [savingSheetCfg, setSavingSheetCfg] = useState(false);
-  const [testingSheetCfg, setTestingSheetCfg] = useState(false);
-  const previewAvatars = useMemo(() => pickRandomAgentAvatars(3), []);
   const activePublicForms = useMemo(
     () => forms.filter((f) => f.isActive && f.isPublic),
     [forms],
@@ -171,13 +133,12 @@ export function AdminLiveChatView({
     }
   }, []);
 
-  // Load branding settings & Live Chat Telegram alert config once
+  // Load branding settings & quietly hydrate server Telegram/Sheet configs on mount
   useEffect(() => {
     let active = true;
     fetchLiveChatSettings().then((cfg) => {
       if (!active) return;
       setSettings(cfg);
-      setDraftSettings(cfg);
       syncLiveChatSheetConfigToServer({
         enabled: cfg.sheetSyncEnabled !== false,
         sheetTitle: cfg.sheetTitle || 'Live Chat SMS',
@@ -186,9 +147,6 @@ export function AdminLiveChatView({
     });
     fetchFormTelegramConfig('livechat_alerts').then((cfg) => {
       if (!active) return;
-      setTgEnabled(cfg.enabled);
-      setTgToken(cfg.botToken);
-      setTgChatId(cfg.chatId);
       if (cfg.botToken || cfg.chatId || cfg.enabled) {
         saveTelegramConfigToServer({
           formId: 'livechat_alerts',
@@ -197,9 +155,6 @@ export function AdminLiveChatView({
           chatId: cfg.chatId,
         }).catch(() => {});
       }
-    });
-    checkLiveChatTelegramStatus().then((st) => {
-      if (active) setTgEnvActive(st.source === 'env');
     });
     return () => {
       active = false;
@@ -475,49 +430,6 @@ export function AdminLiveChatView({
     }
   };
 
-  const handleSaveTelegramAlerts = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (tgSaving) return;
-    setTgSaving(true);
-    try {
-      const payload = {
-        enabled: tgEnabled,
-        botToken: tgToken.trim(),
-        chatId: tgChatId.trim(),
-      };
-      await saveFormTelegramConfig('livechat_alerts', payload);
-      const okServer = await saveTelegramConfigToServer({
-        formId: 'livechat_alerts',
-        ...payload,
-      });
-      if (okServer || !payload.enabled) {
-        onNotify('লাইভ চ্যাট Telegram নোটিফিকেশন সেভ হয়েছে।', 'success');
-      } else {
-        onNotify('Telegram তথ্য যাচাই করুন (সঠিক Bot Token ও Chat ID দিন)।', 'error');
-      }
-    } catch {
-      onNotify('Telegram সেটিংস সেভ করা যায়নি।', 'error');
-    } finally {
-      setTgSaving(false);
-    }
-  };
-
-  const handleTestTelegramAlerts = async () => {
-    if (tgTesting) return;
-    setTgTesting(true);
-    try {
-      const res = await testTelegramNotification({
-        botToken: tgToken.trim(),
-        chatId: tgChatId.trim(),
-        formTitle: 'লাইভ চ্যাট নোটিফিকেশন',
-      });
-      if (res.ok) onNotify('টেস্ট নোটিফিকেশন Telegram-এ পাঠানো হয়েছে!', 'success');
-      else onNotify(res.error || 'টেস্ট মেসেজ পাঠানো যায়নি।', 'error');
-    } finally {
-      setTgTesting(false);
-    }
-  };
-
   const handleDeleteConfirmed = async () => {
     if (!confirmDeleteId || deleting) return;
     setDeleting(true);
@@ -536,810 +448,7 @@ export function AdminLiveChatView({
     }
   };
 
-  const buildFullSettingsPayload = (src: LiveChatSettings) => ({
-    brandTitle: src.brandTitle,
-    agentLabel: src.agentLabel,
-    welcomeHeading: src.welcomeHeading,
-    welcomeSubtitle: src.welcomeSubtitle || '',
-    welcomeBody: src.welcomeBody || '',
-    replyHint: src.replyHint || '',
-    extraAgentsCount: src.extraAgentsCount,
-    primaryColor: src.primaryColor || '#6366F1',
-    isOnline: src.isOnline,
-    autoFormEnabled: Boolean(src.autoFormEnabled),
-    welcomeAutoFormSlug: src.welcomeAutoFormSlug || '',
-    welcomeAutoFormTitle: src.welcomeAutoFormTitle || '',
-    welcomeAutoFormPrompt: src.welcomeAutoFormPrompt || '',
-    autoFormRules: src.autoFormRules || [],
-    sheetSyncEnabled: src.sheetSyncEnabled !== false,
-    sheetTitle: src.sheetTitle || 'Live Chat SMS',
-    sheetAppsScriptUrl: src.sheetAppsScriptUrl || '',
-  });
-
-  const handleSaveLiveChatSheetSettings = async () => {
-    if (savingSheetCfg) return;
-    setSavingSheetCfg(true);
-    try {
-      const payload = buildFullSettingsPayload(draftSettings);
-      await saveLiveChatSettings(payload);
-      await syncLiveChatSheetConfigToServer({
-        enabled: payload.sheetSyncEnabled !== false,
-        sheetTitle: payload.sheetTitle || 'Live Chat SMS',
-        appsScriptUrl: payload.sheetAppsScriptUrl || '',
-      });
-      setSettings({ ...draftSettings });
-      onNotify('লাইভ চ্যাট Google Sheet সেটিংস সেভ হয়েছে।', 'success');
-    } catch {
-      onNotify('Google Sheet সেটিংস সেভ করা যায়নি।', 'error');
-    } finally {
-      setSavingSheetCfg(false);
-    }
-  };
-
-  const handleTestLiveChatSheet = async () => {
-    if (testingSheetCfg) return;
-    setTestingSheetCfg(true);
-    try {
-      const res = await testLiveChatSheetConnection({
-        sheetTitle: draftSettings.sheetTitle || 'Live Chat SMS',
-        appsScriptUrl: draftSettings.sheetAppsScriptUrl || '',
-      });
-      if (res.ok) {
-        onNotify(`"${res.sheetTitle || 'Live Chat SMS'}" ট্যাবে টেস্ট সারি পাঠানো হয়েছে!`, 'success');
-      } else {
-        onNotify(res.error || 'টেস্ট সারি পাঠানো যায়নি।', 'error');
-      }
-    } finally {
-      setTestingSheetCfg(false);
-    }
-  };
-
-  const handleSaveWidgetSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (savingSettings) return;
-    setSavingSettings(true);
-    try {
-      await saveLiveChatSettings(buildFullSettingsPayload(draftSettings));
-      setSettings({ ...draftSettings });
-      onNotify('লাইভ চ্যাট উইজেট ডিজাইন সংরক্ষণ হয়েছে।', 'success');
-    } catch {
-      onNotify('ডিজাইন সংরক্ষণ করা যায়নি।', 'error');
-    } finally {
-      setSavingSettings(false);
-    }
-  };
-
-  const handleSaveAutoFormSettings = async () => {
-    if (savingAutoForm) return;
-    setSavingAutoForm(true);
-    try {
-      const payload = buildFullSettingsPayload(draftSettings);
-      await saveLiveChatSettings(payload);
-      setSettings({ ...draftSettings });
-      onNotify('অটো ফর্ম সেন্ডার সেটিংস সংরক্ষণ হয়েছে।', 'success');
-    } catch {
-      onNotify('অটো ফর্ম সেটিংস সেভ করা যায়নি।', 'error');
-    } finally {
-      setSavingAutoForm(false);
-    }
-  };
-
-  const persistAutoFormDraft = async (next: LiveChatSettings, okMsg: string) => {
-    setDraftSettings(next);
-    setSavingAutoForm(true);
-    try {
-      await saveLiveChatSettings(buildFullSettingsPayload(next));
-      setSettings(next);
-      onNotify(okMsg, 'success');
-    } catch {
-      onNotify('অটো ফর্ম সেটিংস সেভ করা যায়নি।', 'error');
-    } finally {
-      setSavingAutoForm(false);
-    }
-  };
-
-  const handleAddAutoFormRule = async () => {
-    const kw = newRuleKeywords.trim();
-    if (!kw) {
-      onNotify('অন্তত একটি কীওয়ার্ড লিখুন (যেমন: ডিপোজিট, deposit)।', 'error');
-      return;
-    }
-    const targetForm = activePublicForms.find((f) => f.slug === newRuleFormSlug);
-    if (!targetForm) {
-      onNotify('একটি সক্রিয় পাবলিক ফর্ম নির্বাচন করুন।', 'error');
-      return;
-    }
-    const existing = draftSettings.autoFormRules || [];
-    if (existing.length >= 20) {
-      onNotify('সর্বোচ্চ ২০টি অটো ফর্ম রুল যোগ করা যাবে।', 'error');
-      return;
-    }
-    const newRule: AutoFormRule = {
-      id: `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      keywords: kw,
-      formSlug: targetForm.slug,
-      formTitle: targetForm.title || targetForm.name || targetForm.slug,
-      prompt: newRulePrompt.trim(),
-      enabled: true,
-    };
-    const next: LiveChatSettings = {
-      ...draftSettings,
-      autoFormEnabled: true,
-      autoFormRules: [...existing, newRule],
-    };
-    setNewRuleKeywords('');
-    setNewRuleFormSlug('');
-    setNewRulePrompt('');
-    await persistAutoFormDraft(next, 'নতুন অটো ফর্ম রুল যোগ ও সেভ হয়েছে!');
-  };
-
-  const handleToggleAutoFormRule = async (id: string) => {
-    const next: LiveChatSettings = {
-      ...draftSettings,
-      autoFormRules: (draftSettings.autoFormRules || []).map((r) =>
-        r.id === id ? { ...r, enabled: !r.enabled } : r,
-      ),
-    };
-    await persistAutoFormDraft(next, 'রুলের অবস্থা আপডেট ও সেভ হয়েছে।');
-  };
-
-  const handleDeleteAutoFormRule = async (id: string) => {
-    const next: LiveChatSettings = {
-      ...draftSettings,
-      autoFormRules: (draftSettings.autoFormRules || []).filter((r) => r.id !== id),
-    };
-    await persistAutoFormDraft(next, 'অটো ফর্ম রুল মুছে সেভ করা হয়েছে।');
-  };
-
   const accent = settings.primaryColor || '#6366F1';
-  const telegramActive = tgEnvActive || (tgEnabled && Boolean(tgToken.trim()) && Boolean(tgChatId.trim()));
-
-  const renderRightPanelContent = () => (
-    <div className="flex flex-col h-full bg-white dark:bg-[#0C1526]">
-      <div className="flex items-center border-b border-slate-200 dark:border-slate-800 px-2 pt-2.5 gap-0.5 shrink-0">
-        <button
-          type="button"
-          onClick={() => setRightPanelTab('autoform')}
-          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
-            rightPanelTab === 'autoform'
-              ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
-          }`}
-        >
-          <Zap className="w-3.5 h-3.5" />
-          অটো ফর্ম
-        </button>
-        <button
-          type="button"
-          onClick={() => setRightPanelTab('design')}
-          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
-            rightPanelTab === 'design'
-              ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
-          }`}
-        >
-          <Palette className="w-3.5 h-3.5" />
-          ডিজাইন
-        </button>
-        <button
-          type="button"
-          onClick={() => setRightPanelTab('settings')}
-          className={`flex-1 inline-flex items-center justify-center gap-1 py-2 text-[11px] font-semibold border-b-2 transition-colors whitespace-nowrap ${
-            rightPanelTab === 'settings'
-              ? 'border-[#6366F1] text-[#4F46E5] dark:text-indigo-300'
-              : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400'
-          }`}
-        >
-          <Settings className="w-3.5 h-3.5" />
-          সেটিংস
-        </button>
-      </div>
-
-      {rightPanelTab === 'autoform' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-slate-900 dark:text-white">
-                অটো ফর্ম সেন্ডার
-              </p>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                নতুন চ্যাট বা কীওয়ার্ড মিললে অটোমেটিক ফর্ম চ্যাটে ওপেন হবে।
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                const next = { ...draftSettings, autoFormEnabled: !draftSettings.autoFormEnabled };
-                void persistAutoFormDraft(
-                  next,
-                  next.autoFormEnabled ? 'অটো ফর্ম সেন্ডার চালু ও সেভ হয়েছে!' : 'অটো ফর্ম সেন্ডার বন্ধ ও সেভ হয়েছে।',
-                );
-              }}
-              className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors shrink-0 ${
-                draftSettings.autoFormEnabled
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              {draftSettings.autoFormEnabled ? 'চালু' : 'বন্ধ'}
-            </button>
-          </div>
-
-          {/* Welcome Auto-Form */}
-          <div className="space-y-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
-              ১. নতুন চ্যাটে ওয়েলকাম অটো ফর্ম
-            </p>
-            <select
-              value={draftSettings.welcomeAutoFormSlug || ''}
-              onChange={(e) => {
-                const slug = e.target.value;
-                const picked = activePublicForms.find((f) => f.slug === slug);
-                const next: LiveChatSettings = {
-                  ...draftSettings,
-                  autoFormEnabled: slug ? true : draftSettings.autoFormEnabled,
-                  welcomeAutoFormSlug: slug,
-                  welcomeAutoFormTitle: picked ? picked.title || picked.name || picked.slug : '',
-                };
-                void persistAutoFormDraft(
-                  next,
-                  slug ? 'ওয়েলকাম অটো ফর্ম সেট ও সেভ হয়েছে!' : 'ওয়েলকাম অটো ফর্ম সরানো হয়েছে।',
-                );
-              }}
-              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-            >
-              <option value="">কোনো ওয়েলকাম ফর্ম নেই</option>
-              {activePublicForms.map((f) => (
-                <option key={f.id} value={f.slug}>
-                  {f.title || f.name || f.slug}
-                </option>
-              ))}
-            </select>
-            {draftSettings.welcomeAutoFormSlug && (
-              <input
-                type="text"
-                maxLength={220}
-                value={draftSettings.welcomeAutoFormPrompt || ''}
-                onChange={(e) =>
-                  setDraftSettings((p) => ({ ...p, welcomeAutoFormPrompt: e.target.value }))
-                }
-                placeholder="ঐচ্ছিক নির্দেশনা (যেমন: দ্রুত সমাধানের জন্য ফর্মটি পূরণ করুন)"
-                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            )}
-          </div>
-
-          {/* Keyword Auto-Form Rules */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
-                ২. কীওয়ার্ড ভিত্তিক অটো ফর্ম ({(draftSettings.autoFormRules || []).length}/20)
-              </p>
-            </div>
-
-            {(draftSettings.autoFormRules || []).length === 0 ? (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2.5">
-                এখনো কোনো রুল যোগ করা হয়নি। নিচে কীওয়ার্ড ও ফর্ম সিলেক্ট করে যোগ করুন।
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {(draftSettings.autoFormRules || []).map((rule) => (
-                  <div
-                    key={rule.id}
-                    className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/70 p-2.5 space-y-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-bold text-slate-900 dark:text-white truncate">
-                          {rule.formTitle || rule.formSlug}
-                        </p>
-                        <p className="text-[10px] text-slate-600 dark:text-slate-400 break-words">
-                          কীওয়ার্ড: {rule.keywords}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleAutoFormRule(rule.id)}
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
-                            rule.enabled
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {rule.enabled ? 'চালু' : 'বন্ধ'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAutoFormRule(rule.id)}
-                          className="p-1 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                          title="রুল মুছুন"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                    {rule.prompt && (
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                        {rule.prompt}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Add New Rule Form */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 space-y-2 bg-white dark:bg-slate-900">
-              <p className="text-[10px] font-bold text-slate-700 dark:text-slate-300">
-                নতুন অটো রুল যোগ করুন
-              </p>
-              <div className="flex flex-wrap gap-1">
-                {['ডিপোজিট', 'উইথড্র', 'পাসওয়ার্ড', 'ভেরিফাই'].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() =>
-                      setNewRuleKeywords((prev) =>
-                        prev.trim() ? `${prev.trim()}, ${preset}` : preset,
-                      )
-                    }
-                    className="px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[10px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  >
-                    + {preset}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                maxLength={200}
-                value={newRuleKeywords}
-                onChange={(e) => setNewRuleKeywords(e.target.value)}
-                placeholder="কীওয়ার্ড (কমা দিয়ে লিখুন: deposit, ডিপোজিট)"
-                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              />
-              <select
-                value={newRuleFormSlug}
-                onChange={(e) => setNewRuleFormSlug(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              >
-                <option value="">পাবলিক ফর্ম নির্বাচন করুন...</option>
-                {activePublicForms.map((f) => (
-                  <option key={f.id} value={f.slug}>
-                    {f.title || f.name || f.slug}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                maxLength={220}
-                value={newRulePrompt}
-                onChange={(e) => setNewRulePrompt(e.target.value)}
-                placeholder="ফর্মের সাথে বার্তা (ঐচ্ছিক)"
-                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
-              />
-              <button
-                type="button"
-                onClick={handleAddAutoFormRule}
-                className="w-full inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 text-[#4F46E5] dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-[11px] font-semibold"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                রুল যোগ করুন
-              </button>
-            </div>
-          </div>
-
-          {activePublicForms.length === 0 && (
-            <p className="text-[10px] text-amber-700 dark:text-amber-400 leading-snug">
-              কোনো সক্রিয় পাবলিক ফর্ম পাওয়া যায়নি। ফর্ম বিল্ডার থেকে একটি ফর্ম Public ও Active করুন।
-            </p>
-          )}
-
-          <button
-            type="button"
-            disabled={savingAutoForm}
-            onClick={handleSaveAutoFormSettings}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-white text-xs font-semibold transition-opacity disabled:opacity-60"
-            style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
-          >
-            {savingAutoForm ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            অটো ফর্ম সেটিংস সেভ করুন
-          </button>
-        </div>
-      )}
-
-      {rightPanelTab === 'design' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
-          {/* Exact LiveDesk Welcome Hero Mini Preview */}
-          <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-sm">
-            <div
-              className="p-3.5 text-white relative"
-              style={{
-                background: `linear-gradient(165deg, ${draftSettings.primaryColor || '#6366F1'} 0%, #9E97FF 55%, #EEF0FF 100%)`,
-              }}
-            >
-              <div className="flex items-center justify-between mb-3">
-                <div className="w-7 h-7 rounded-lg bg-[#2596FF] flex items-center justify-center shadow-sm">
-                  <Globe className="w-4 h-4 text-white" />
-                </div>
-                <div className="flex items-center -space-x-1.5">
-                  {previewAvatars.map((av) => (
-                    <img
-                      key={av.id}
-                      src={av.imageUrl}
-                      alt={av.name}
-                      referrerPolicy="no-referrer"
-                      className="w-5 h-5 rounded-full object-cover border border-white bg-slate-200"
-                    />
-                  ))}
-                  <span className="w-5 h-5 rounded-full bg-white/95 border border-white flex items-center justify-center text-[7px] font-bold text-slate-700 tabular-nums">
-                    +{draftSettings.extraAgentsCount}
-                  </span>
-                </div>
-              </div>
-              <p className="text-xs font-extrabold leading-snug drop-shadow-sm">
-                ✨ {draftSettings.welcomeHeading || 'স্বাগতম'} ✨
-              </p>
-              {draftSettings.welcomeSubtitle && (
-                <p className="text-[10px] text-white/95 mt-0.5 truncate">
-                  {draftSettings.welcomeSubtitle}
-                </p>
-              )}
-              <div className="mt-2.5 bg-white rounded-xl p-2.5 text-slate-800 shadow-sm space-y-1.5">
-                <div className="flex items-start gap-2">
-                  <div
-                    className="w-6 h-6 rounded-full flex items-center justify-center text-white shrink-0"
-                    style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold text-slate-900 truncate">
-                      ✨ {draftSettings.brandTitle} - এ স্বাগতম
-                    </p>
-                    <p className="text-[9px] text-slate-500 line-clamp-2 leading-tight">
-                      {draftSettings.welcomeBody}
-                    </p>
-                  </div>
-                </div>
-                <p className="text-[9px] text-emerald-600 font-medium flex items-center gap-1">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      draftSettings.isOnline ? 'bg-emerald-500' : 'bg-slate-400'
-                    }`}
-                  />
-                  {draftSettings.isOnline ? draftSettings.replyHint || 'Online now' : 'Offline — leave a message'}
-                </p>
-                <div className="flex justify-center pt-0.5">
-                  <div
-                    className="inline-flex items-center justify-center px-5 py-1.5 rounded-full text-center text-white text-[10px] font-bold"
-                    style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
-                  >
-                    Start Conversation
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <form onSubmit={handleSaveWidgetSettings} className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  ব্র্যান্ড নাম
-                </label>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={draftSettings.brandTitle}
-                  onChange={(e) => setDraftSettings((p) => ({ ...p, brandTitle: e.target.value }))}
-                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  এজেন্ট নাম
-                </label>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={draftSettings.agentLabel}
-                  onChange={(e) => setDraftSettings((p) => ({ ...p, agentLabel: e.target.value }))}
-                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                ওয়েলকাম হেডিং
-              </label>
-              <input
-                type="text"
-                maxLength={140}
-                value={draftSettings.welcomeHeading}
-                onChange={(e) => setDraftSettings((p) => ({ ...p, welcomeHeading: e.target.value }))}
-                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                সাবটাইটেল / অফার লাইন
-              </label>
-              <input
-                type="text"
-                maxLength={200}
-                value={draftSettings.welcomeSubtitle || ''}
-                onChange={(e) => setDraftSettings((p) => ({ ...p, welcomeSubtitle: e.target.value }))}
-                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                স্বাগতম বার্তা
-              </label>
-              <textarea
-                rows={2}
-                maxLength={300}
-                value={draftSettings.welcomeBody || ''}
-                onChange={(e) => setDraftSettings((p) => ({ ...p, welcomeBody: e.target.value }))}
-                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  অতিরিক্ত এজেন্ট (+সংখ্যা)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={999}
-                  value={draftSettings.extraAgentsCount}
-                  onChange={(e) =>
-                    setDraftSettings((p) => ({ ...p, extraAgentsCount: Number(e.target.value) || 0 }))
-                  }
-                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                  থিম কালার
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={draftSettings.primaryColor || '#6366F1'}
-                    onChange={(e) => setDraftSettings((p) => ({ ...p, primaryColor: e.target.value }))}
-                    className="w-8 h-8 rounded border border-slate-200 dark:border-slate-700 cursor-pointer shrink-0"
-                  />
-                  <input
-                    type="text"
-                    maxLength={20}
-                    value={draftSettings.primaryColor || '#6366F1'}
-                    onChange={(e) => setDraftSettings((p) => ({ ...p, primaryColor: e.target.value }))}
-                    className="w-full px-2 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between py-1">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                লাইভ চ্যাট অনলাইন স্ট্যাটাস
-              </span>
-              <button
-                type="button"
-                onClick={() => setDraftSettings((p) => ({ ...p, isOnline: !p.isOnline }))}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                  draftSettings.isOnline
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                {draftSettings.isOnline ? 'অনলাইন' : 'অফলাইন'}
-              </button>
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingSettings}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-white text-xs font-semibold transition-opacity disabled:opacity-60"
-              style={{ backgroundColor: draftSettings.primaryColor || '#6366F1' }}
-            >
-              {savingSettings ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              ডিজাইন সংরক্ষণ করুন
-            </button>
-          </form>
-        </div>
-      )}
-
-      {rightPanelTab === 'settings' && (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
-          {/* Live Chat Telegram Notification Card */}
-          <form
-            onSubmit={handleSaveTelegramAlerts}
-            className="space-y-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                  Telegram নোটিফিকেশন
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTgEnabled((v) => !v)}
-                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors shrink-0 ${
-                  tgEnabled
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                {tgEnabled ? 'চালু' : 'বন্ধ'}
-              </button>
-            </div>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              {tgEnvActive
-                ? 'সার্ভার সিক্রেট থেকে চালু আছে। প্রতিটি মেসেজের বাটন বা /forms কমান্ড দিয়ে সরাসরি ফর্ম পাঠাতে পারবেন।'
-                : 'কাস্টমার মেসেজ পাঠালে Telegram-এ অ্যালার্ট যাবে এবং বাটন বা /forms দিয়ে ফর্ম পাঠানো যাবে।'}
-            </p>
-            <div>
-              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                Telegram Bot Token
-              </label>
-              <div className="relative">
-                <input
-                  type={tgShowToken ? 'text' : 'password'}
-                  value={tgToken}
-                  onChange={(e) => setTgToken(e.target.value)}
-                  placeholder="123456:ABC-DEF..."
-                  className="w-full pl-2.5 pr-8 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => setTgShowToken((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                  aria-label="টোকেন দেখান"
-                >
-                  {tgShowToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-            </div>
-            <div>
-              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                Telegram Chat ID
-              </label>
-              <input
-                type="text"
-                value={tgChatId}
-                onChange={(e) => setTgChatId(e.target.value)}
-                placeholder="উদাঃ 123456789"
-                className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={tgTesting || !tgToken.trim() || !tgChatId.trim()}
-                onClick={handleTestTelegramAlerts}
-                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
-              >
-                {tgTesting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
-                টেস্ট
-              </button>
-              <button
-                type="submit"
-                disabled={tgSaving}
-                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 text-white text-[11px] font-semibold disabled:opacity-60"
-              >
-                {tgSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                সেভ করুন
-              </button>
-            </div>
-          </form>
-
-          {/* Live Chat Google Sheet Auto-Save Card */}
-          <div className="pt-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                  Google Sheet অটো-সেভ
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setDraftSettings((p) => ({
-                    ...p,
-                    sheetSyncEnabled: p.sheetSyncEnabled === false ? true : false,
-                  }))
-                }
-                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors shrink-0 ${
-                  draftSettings.sheetSyncEnabled !== false
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                {draftSettings.sheetSyncEnabled !== false ? 'চালু' : 'বন্ধ'}
-              </button>
-            </div>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              কাস্টমার ও এজেন্টের প্রতিটি লাইভ চ্যাট SMS স্বয়ংক্রিয়ভাবে নিচের Google Sheet ট্যাবে জমা হবে।
-            </p>
-            <div>
-              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                ওয়ার্কশিট ট্যাবের নাম
-              </label>
-              <input
-                type="text"
-                maxLength={80}
-                value={draftSettings.sheetTitle ?? 'Live Chat SMS'}
-                onChange={(e) => setDraftSettings((p) => ({ ...p, sheetTitle: e.target.value }))}
-                placeholder="Live Chat SMS"
-                className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                কাস্টম Apps Script URL (ঐচ্ছিক)
-              </label>
-              <input
-                type="url"
-                maxLength={300}
-                value={draftSettings.sheetAppsScriptUrl || ''}
-                onChange={(e) =>
-                  setDraftSettings((p) => ({ ...p, sheetAppsScriptUrl: e.target.value }))
-                }
-                placeholder="ফাঁকা রাখলে ডিফল্ট শিট ব্যবহার হবে"
-                className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={testingSheetCfg}
-                onClick={handleTestLiveChatSheet}
-                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
-              >
-                {testingSheetCfg ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
-                টেস্ট পাঠান
-              </button>
-              <button
-                type="button"
-                disabled={savingSheetCfg}
-                onClick={handleSaveLiveChatSheetSettings}
-                className="inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-60"
-              >
-                {savingSheetCfg ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                সেভ করুন
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(APPS_SCRIPT_DRIVE_SHEETS_CODE);
-                  onNotify('Google Drive + Sheets Apps Script কোড কপি হয়েছে! স্ক্রিপ্টে পেস্ট করে New version ডিপ্লয় করুন।', 'success');
-                } catch {
-                  onNotify('কোড কপি করা যায়নি। সেটিংস থেকে চেষ্টা করুন।', 'error');
-                }
-              }}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
-            >
-              <Copy className="w-3 h-3" />
-              Drive + Sheets Apps Script কোড কপি করুন
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
 
   const checkedIdSet = useMemo(() => new Set(checkedSessionIds), [checkedSessionIds]);
   const checkedSessions = useMemo(
@@ -1424,21 +533,6 @@ export function AdminLiveChatView({
             <span>খোলা: {openCount}</span>
             <span aria-hidden="true">·</span>
             <span>অপঠিত: {unreadTotal}</span>
-            <span aria-hidden="true">·</span>
-            <button
-              type="button"
-              onClick={() => {
-                setRightPanelTab('settings');
-                setShowMobileRightPanel(true);
-              }}
-              className={`font-semibold hover:underline ${
-                telegramActive
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {telegramActive ? 'Telegram চালু' : 'Telegram বন্ধ'}
-            </button>
           </div>
         </div>
 
@@ -1460,43 +554,10 @@ export function AdminLiveChatView({
             <ExternalLink className="w-3.5 h-3.5" />
             লাইভ চ্যাট খুলুন
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setRightPanelTab('autoform');
-              setShowMobileRightPanel(true);
-            }}
-            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-          >
-            <Zap className="w-3.5 h-3.5" />
-            অটো ফর্ম
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setRightPanelTab('design');
-              setShowMobileRightPanel(true);
-            }}
-            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-          >
-            <Palette className="w-3.5 h-3.5" />
-            ডিজাইন
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setRightPanelTab('settings');
-              setShowMobileRightPanel(true);
-            }}
-            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0C1526] text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
-          >
-            <Settings className="w-3.5 h-3.5" />
-            সেটিংস
-          </button>
         </div>
       </div>
 
-      {/* Main 3-column LiveDesk Admin Console */}
+      {/* Main 2-column LiveDesk Admin Console */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0C1526] overflow-hidden flex h-[calc(100vh-220px)] min-h-[560px]">
         {/* Left: Conversation Inbox */}
         <aside
@@ -2349,41 +1410,7 @@ export function AdminLiveChatView({
             </>
           )}
         </section>
-
-        {/* Right: Desktop Auto Form, Design & Settings Panel */}
-        <aside className="hidden lg:flex flex-col w-[300px] xl:w-[320px] border-l border-slate-200 dark:border-slate-800 shrink-0">
-          {renderRightPanelContent()}
-        </aside>
       </div>
-
-      {/* Mobile/Tablet Drawer for Auto Form / Design / Settings */}
-      {showMobileRightPanel && (
-        <div className="fixed inset-0 z-50 lg:hidden flex justify-end">
-          <div
-            className="fixed inset-0 bg-slate-950/50"
-            onClick={() => setShowMobileRightPanel(false)}
-          />
-          <div className="relative w-80 max-w-[92vw] h-full bg-white dark:bg-[#0C1526] shadow-2xl flex flex-col z-10">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-              <span className="text-sm font-bold text-slate-900 dark:text-white">
-                {rightPanelTab === 'autoform'
-                  ? 'অটো ফর্ম সেন্ডার'
-                  : rightPanelTab === 'design'
-                  ? 'উইজেট ডিজাইন'
-                  : 'সেটিংস'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowMobileRightPanel(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-hidden">{renderRightPanelContent()}</div>
-          </div>
-        </div>
-      )}
 
       {/* Single Message Delete Confirmation Modal */}
       {confirmDeleteMsg && (

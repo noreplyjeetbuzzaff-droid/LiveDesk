@@ -50,6 +50,7 @@ import { InlineChatFormCard } from './InlineChatFormCard';
 
 interface LiveChatWidgetViewProps {
   scopeKey?: string;
+  brandSlug?: string;
   formId?: string;
   formTitle?: string;
   onClose?: () => void;
@@ -198,6 +199,7 @@ function getMenuReply(brand: string, node: QuickNodeId): { text: string; buttons
 
 export function LiveChatWidgetView({
   scopeKey = 'standalone',
+  brandSlug,
   formId,
   formTitle = 'লাইভ সাপোর্ট চ্যাট',
   onClose,
@@ -261,11 +263,11 @@ export function LiveChatWidgetView({
     const unsub = subscribeLiveChatSettings((cfg) => {
       settingsRef.current = cfg;
       setSettings(cfg);
-    });
+    }, brandSlug || 'default');
     return () => {
       unsub();
     };
-  }, []);
+  }, [brandSlug]);
 
   // Subscribe to active session + messages in real time
   useEffect(() => {
@@ -514,9 +516,17 @@ export function LiveChatWidgetView({
     setStarting(true);
     try {
       const visitorName = prechatName.trim() || prechatContact.trim() || 'কাস্টমার';
+      const latestSettings = await fetchLiveChatSettings(brandSlug || 'default').catch(() => settingsRef.current);
+      settingsRef.current = latestSettings;
+      setSettings(latestSettings);
+      const effectiveSourceTitle = brandSlug
+        ? `${latestSettings.brandTitle || brand} (${brandSlug})`
+        : latestSettings.brandTitle
+        ? `${latestSettings.brandTitle} — ${formTitle}`
+        : formTitle;
       const newSid = await createLiveChatSession({
         formId,
-        formTitle,
+        formTitle: effectiveSourceTitle,
         visitorName,
         visitorContact: prechatContact.trim(),
         topic: 'অনলাইন কাস্টমার সার্ভিস',
@@ -531,15 +541,12 @@ export function LiveChatWidgetView({
         sessionId: newSid,
         visitorName,
         visitorContact: prechatContact.trim(),
-        topic: 'অনলাইন কাস্টমার সার্ভিস',
+        topic: `${latestSettings.brandTitle || brand} · অনলাইন কাস্টমার সার্ভিস`,
         text: msg,
         messageType: 'new_chat',
         isNewChat: true,
       }).catch(() => {});
 
-      const latestSettings = await fetchLiveChatSettings().catch(() => settingsRef.current);
-      settingsRef.current = latestSettings;
-      setSettings(latestSettings);
       logLiveChatSmsToSheet({
         sessionId: newSid,
         sender: 'visitor',
@@ -549,7 +556,7 @@ export function LiveChatWidgetView({
         messageType: 'new_chat',
         isNewChat: true,
         text: msg,
-        formTitle,
+        formTitle: effectiveSourceTitle,
         sheetSyncEnabled: latestSettings.sheetSyncEnabled !== false,
         sheetTitle: latestSettings.sheetTitle || 'Live Chat SMS',
         appsScriptUrl: latestSettings.sheetAppsScriptUrl || '',
