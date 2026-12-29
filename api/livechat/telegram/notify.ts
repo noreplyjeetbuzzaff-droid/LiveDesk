@@ -48,6 +48,10 @@ export default async function handler(req: any, res: any) {
     const topic = String(body.topic || '').trim().slice(0, 120);
     const messageType = String(body.messageType || 'text').trim().slice(0, 24);
     const isNewChat = Boolean(body.isNewChat) || messageType === 'new_chat';
+    if (!isNewChat) {
+      res.status(200).json({ ok: true, skipped: true, reason: 'new_chat_only' });
+      return;
+    }
     const text = String(body.text || '').trim().slice(0, 1500);
 
     const DEFAULT_ADMIN_URL = 'https://livedesk-virid.vercel.app/admin24';

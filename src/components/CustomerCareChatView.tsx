@@ -553,23 +553,6 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
       appsScriptUrl: form.sheetConfig?.appsScriptUrl || '',
     }).catch(() => {});
     queueAgentReply('root', 400);
-    fetchLiveChatSettings()
-      .catch(() => liveSettingsRef.current)
-      .then((latest) => {
-        liveSettingsRef.current = latest;
-        if (!latest.autoFormEnabled) return;
-        const matched = matchAutoFormRule(latest, msg);
-        if (matched) {
-          maybeAutoSendFormInline(matched.formSlug, matched.formTitle, matched.prompt, 1000);
-        } else if (latest.welcomeAutoFormSlug) {
-          maybeAutoSendFormInline(
-            latest.welcomeAutoFormSlug,
-            latest.welcomeAutoFormTitle || 'অনলাইন ফর্ম',
-            latest.welcomeAutoFormPrompt,
-            1000,
-          );
-        }
-      });
   };
 
   const handleQuickButtonClick = (btn: QuickButton) => {
@@ -589,14 +572,6 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
         isBtn: true,
       },
     ]);
-    triggerLiveChatTelegramAlert({
-      sessionId: chatSessionIdRef.current,
-      visitorName: prechatContact.trim() || 'কাস্টমার',
-      visitorContact: prechatContact.trim(),
-      topic: btn.label,
-      text: btn.label,
-      messageType: 'btn',
-    }).catch(() => {});
     logLiveChatSmsToSheet({
       sessionId: chatSessionIdRef.current,
       sender: 'visitor',
@@ -698,14 +673,6 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
         ...(finalImg ? { image: finalImg } : {}),
       },
     ]);
-    triggerLiveChatTelegramAlert({
-      sessionId: chatSessionIdRef.current,
-      visitorName: prechatContact.trim() || 'কাস্টমার',
-      visitorContact: prechatContact.trim(),
-      topic: selectedTopic,
-      text: displayText,
-      messageType: finalImg ? 'image' : 'text',
-    }).catch(() => {});
     logLiveChatSmsToSheet({
       sessionId: chatSessionIdRef.current,
       sender: 'visitor',
@@ -1196,14 +1163,6 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
                                   ticketUid: uidVal,
                                 },
                               ]);
-                              triggerLiveChatTelegramAlert({
-                                sessionId: chatSessionIdRef.current,
-                                visitorName: prechatContact.trim() || 'কাস্টমার',
-                                visitorContact: prechatContact.trim(),
-                                topic: submittedTitle,
-                                text: confirmText,
-                                messageType: 'text',
-                              }).catch(() => {});
                               logLiveChatSmsToSheet({
                                 sessionId: chatSessionIdRef.current,
                                 sender: 'visitor',

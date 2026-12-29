@@ -564,29 +564,6 @@ export function LiveChatWidgetView({
         appsScriptUrl: latestSettings.sheetAppsScriptUrl || '',
       }).catch(() => {});
       await pushMenuSystemMessage(newSid, 'root', 400);
-
-      if (latestSettings.autoFormEnabled) {
-        const matchedRule = matchAutoFormRule(latestSettings, msg);
-        if (matchedRule) {
-          maybeAutoSendForm(
-            newSid,
-            matchedRule.formSlug,
-            matchedRule.formTitle,
-            matchedRule.prompt,
-            1050,
-            latestSettings,
-          );
-        } else if (latestSettings.welcomeAutoFormSlug) {
-          maybeAutoSendForm(
-            newSid,
-            latestSettings.welcomeAutoFormSlug,
-            latestSettings.welcomeAutoFormTitle || 'অনলাইন ফর্ম',
-            latestSettings.welcomeAutoFormPrompt,
-            1050,
-            latestSettings,
-          );
-        }
-      }
     } catch {
       setPrechatError('চ্যাট শুরু করা যায়নি। দয়া করে আবার চেষ্টা করুন।');
     } finally {
@@ -609,14 +586,6 @@ export function LiveChatWidgetView({
         messageType: 'btn',
         topic: btn.label,
       });
-      triggerLiveChatTelegramAlert({
-        sessionId,
-        visitorName: sessionData?.visitorName || 'কাস্টমার',
-        visitorContact: sessionData?.visitorContact,
-        topic: btn.label,
-        text: btn.label,
-        messageType: 'btn',
-      }).catch(() => {});
       logLiveChatSmsToSheet({
         sessionId,
         sender: 'visitor',
@@ -721,14 +690,6 @@ export function LiveChatWidgetView({
         messageType: img ? 'image' : 'text',
         ...(img ? { imageDataUrl: img } : {}),
       });
-      triggerLiveChatTelegramAlert({
-        sessionId,
-        visitorName: sessionData?.visitorName || 'কাস্টমার',
-        visitorContact: sessionData?.visitorContact,
-        topic: sessionData?.topic,
-        text: displayText,
-        messageType: img ? 'image' : 'text',
-      }).catch(() => {});
       logLiveChatSmsToSheet({
         sessionId,
         sender: 'visitor',
@@ -1173,14 +1134,6 @@ export function LiveChatWidgetView({
                                 } catch {
                                   // non-fatal confirmation message
                                 }
-                                triggerLiveChatTelegramAlert({
-                                  sessionId,
-                                  visitorName: sessionData?.visitorName || 'কাস্টমার',
-                                  visitorContact: sessionData?.visitorContact,
-                                  topic: fTitle,
-                                  text: confirmText,
-                                  messageType: 'text',
-                                }).catch(() => {});
                                 logLiveChatSmsToSheet({
                                   sessionId,
                                   sender: 'visitor',

@@ -2279,6 +2279,11 @@ function createApp() {
       lastAt: Date.now(),
     });
 
+    if (!isNewChat) {
+      res.json({ ok: true, skipped: true, reason: 'new_chat_only' });
+      return;
+    }
+
     if (!resolved.enabled) {
       console.warn('Live chat Telegram alert skipped: Telegram Bot Token / Chat ID not configured in Admin Settings.');
       res.json({ ok: true, skipped: true, reason: 'not_configured' });
