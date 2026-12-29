@@ -29,6 +29,7 @@ import {
   DEFAULT_LIVE_CHAT_SETTINGS,
   fetchLiveChatSettings,
   matchAutoFormRule,
+  matchWithdrawPasswordAutoForm,
   subscribeLiveChatSettings,
 } from '../lib/liveChatService';
 import {
@@ -315,11 +316,12 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     fTitle: string,
     prompt?: string,
     delayMs = 900,
+    forceSend = false,
   ) => {
     const cleanSlug = (formSlug || '').trim();
     if (!cleanSlug) return;
     const now = Date.now();
-    if (now - (autoSentAtRef.current[cleanSlug] || 0) < 5 * 60 * 1000) return;
+    if (!forceSend && now - (autoSentAtRef.current[cleanSlug] || 0) < 5 * 60 * 1000) return;
     autoSentAtRef.current[cleanSlug] = now;
     const promptText =
       (prompt || '').trim() ||
@@ -607,14 +609,32 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
     if (btn.nextNode) {
       queueAgentReply(btn.nextNode, 480);
     }
-    const matchedBtnRule = matchAutoFormRule(liveSettingsRef.current, btn.label);
-    if (matchedBtnRule) {
-      maybeAutoSendFormInline(
-        matchedBtnRule.formSlug,
-        matchedBtnRule.formTitle,
-        matchedBtnRule.prompt,
-        950,
-      );
+    if (btn.nextNode === 'withdraw_password') {
+      fetchLiveChatSettings()
+        .catch(() => liveSettingsRef.current)
+        .then((latest) => {
+          liveSettingsRef.current = latest;
+          const wdTarget = matchWithdrawPasswordAutoForm(latest);
+          if (wdTarget) {
+            maybeAutoSendFormInline(
+              wdTarget.formSlug,
+              wdTarget.formTitle,
+              wdTarget.prompt,
+              950,
+              true,
+            );
+          }
+        });
+    } else {
+      const matchedBtnRule = matchAutoFormRule(liveSettingsRef.current, btn.label);
+      if (matchedBtnRule) {
+        maybeAutoSendFormInline(
+          matchedBtnRule.formSlug,
+          matchedBtnRule.formTitle,
+          matchedBtnRule.prompt,
+          950,
+        );
+      }
     }
   };
 
@@ -1162,6 +1182,8 @@ export function CustomerCareChatView({ form, currentUser }: CustomerCareChatView
                             fallbackTitle={msg.formTitle}
                             accentColor={accent}
                             currentUser={currentUser}
+                            sessionId={chatSessionIdRef.current}
+                            messageId={msg.id}
                             onSubmitted={(uidVal, submittedTitle) => {
                               resetUserActivity();
                               const confirmText = `✅ "${submittedTitle}" ফর্মটি সফলভাবে সাবমিট হয়েছে! (আইডি: ${uidVal})`;

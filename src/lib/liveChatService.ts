@@ -273,23 +273,90 @@ export async function deleteLiveChatProfile(configId: string): Promise<void> {
   }
 }
 
+export function normalizeBengaliSearchText(raw: string): string {
+  return String(raw || '')
+    .normalize('NFC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    // Unify decomposed/precomposed Bengali nukta letters (য়/য়, ড়/ড়, ঢ়/ঢ়)
+    .replace(/\u09AF\u09BC/g, '\u09DF')
+    .replace(/\u09A1\u09BC/g, '\u09DC')
+    .replace(/\u09A2\u09BC/g, '\u09DD')
+    .trim()
+    .toLowerCase();
+}
+
 export function matchAutoFormRule(
   settings: LiveChatSettings,
   rawText: string,
 ): AutoFormRule | null {
   if (!settings.autoFormEnabled) return null;
-  const text = String(rawText || '').trim().toLowerCase();
+  const text = normalizeBengaliSearchText(rawText);
   if (!text) return null;
   const rules = Array.isArray(settings.autoFormRules) ? settings.autoFormRules : [];
   for (const rule of rules) {
     if (!rule || !rule.enabled || !rule.formSlug) continue;
     const kwList = String(rule.keywords || '')
       .split(/[,|\n]/)
-      .map((k) => k.trim().toLowerCase())
+      .map((k) => normalizeBengaliSearchText(k))
       .filter((k) => k.length >= 2);
     if (kwList.some((kw) => text.includes(kw))) {
       return rule;
     }
+  }
+  return null;
+}
+
+export function matchWithdrawPasswordAutoForm(
+  settings: LiveChatSettings,
+): { formSlug: string; formTitle: string; prompt?: string } | null {
+  const rules = Array.isArray(settings.autoFormRules) ? settings.autoFormRules : [];
+  const aliases = [
+    'উইথড্রয়াল পাসওয়ার্ড',
+    'উইথড্রয়াল',
+    'উইথড্র',
+    'পাসওয়ার্ড',
+    'withdraw password',
+    'withdrawal password',
+    'withdraw',
+    'password',
+  ].map(normalizeBengaliSearchText);
+
+  for (const rule of rules) {
+    if (!rule || !rule.enabled || !rule.formSlug) continue;
+    const kwList = String(rule.keywords || '')
+      .split(/[,|\n]/)
+      .map((k) => normalizeBengaliSearchText(k))
+      .filter((k) => k.length >= 2);
+    if (
+      kwList.some((kw) =>
+        aliases.some((alias) => alias.includes(kw) || kw.includes(alias)),
+      )
+    ) {
+      return {
+        formSlug: rule.formSlug,
+        formTitle: rule.formTitle || 'অনলাইন ফর্ম',
+        prompt: rule.prompt,
+      };
+    }
+  }
+
+  // Fallback to the configured welcome auto-form when clicking Withdraw Password
+  if (settings.welcomeAutoFormSlug && /^[a-zA-Z0-9_\-]{2,64}$/.test(settings.welcomeAutoFormSlug)) {
+    return {
+      formSlug: settings.welcomeAutoFormSlug,
+      formTitle: settings.welcomeAutoFormTitle || 'অনলাইন ফর্ম',
+      prompt: settings.welcomeAutoFormPrompt,
+    };
+  }
+
+  // Final fallback: first enabled auto-form rule if one exists
+  const firstEnabled = rules.find((r) => r && r.enabled && r.formSlug);
+  if (firstEnabled) {
+    return {
+      formSlug: firstEnabled.formSlug,
+      formTitle: firstEnabled.formTitle || 'অনলাইন ফর্ম',
+      prompt: firstEnabled.prompt,
+    };
   }
   return null;
 }

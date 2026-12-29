@@ -33,6 +33,7 @@ import {
   getSavedVisitorSessionId,
   markChatReadByVisitor,
   matchAutoFormRule,
+  matchWithdrawPasswordAutoForm,
   saveVisitorSessionId,
   sendLiveChatMessage,
   setLiveChatTyping,
@@ -473,12 +474,13 @@ export function LiveChatWidgetView({
     prompt?: string,
     delayMs = 850,
     cfgOverride?: LiveChatSettings,
+    forceSend = false,
   ) => {
     const cleanSlug = (formSlug || '').trim();
     if (!cleanSlug) return;
     const now = Date.now();
     const lastSent = autoSentAtRef.current[cleanSlug] || 0;
-    if (now - lastSent < 5 * 60 * 1000) return;
+    if (!forceSend && now - lastSent < 5 * 60 * 1000) return;
     autoSentAtRef.current[cleanSlug] = now;
     const activeCfg = cfgOverride || settingsRef.current;
     const promptText =
@@ -629,16 +631,36 @@ export function LiveChatWidgetView({
         appsScriptUrl: settings.sheetAppsScriptUrl || '',
       }).catch(() => {});
       await pushMenuSystemMessage(sessionId, btn.next, 480);
-      const matchedRule = matchAutoFormRule(settingsRef.current, btn.label);
-      if (matchedRule) {
-        maybeAutoSendForm(
-          sessionId,
-          matchedRule.formSlug,
-          matchedRule.formTitle,
-          matchedRule.prompt,
-          1000,
-          settingsRef.current,
+      if (btn.next === 'withdraw_password') {
+        const latestCfg = await fetchLiveChatSettings(brandSlug || 'default').catch(
+          () => settingsRef.current,
         );
+        settingsRef.current = latestCfg;
+        setSettings(latestCfg);
+        const wdTarget = matchWithdrawPasswordAutoForm(latestCfg);
+        if (wdTarget) {
+          maybeAutoSendForm(
+            sessionId,
+            wdTarget.formSlug,
+            wdTarget.formTitle,
+            wdTarget.prompt,
+            950,
+            latestCfg,
+            true,
+          );
+        }
+      } else {
+        const matchedRule = matchAutoFormRule(settingsRef.current, btn.label);
+        if (matchedRule) {
+          maybeAutoSendForm(
+            sessionId,
+            matchedRule.formSlug,
+            matchedRule.formTitle,
+            matchedRule.prompt,
+            1000,
+            settingsRef.current,
+          );
+        }
       }
     } catch {
       setErrorMsg('বার্তা পাঠানো যায়নি।');
@@ -1050,7 +1072,7 @@ export function LiveChatWidgetView({
                   <Loader2 className="w-5 h-5 animate-spin text-[#6366F1]" />
                 </div>
               ) : (
-                messages.map((msg) => {
+                messages.map((msg, msgIdx) => {
                   if (msg.sender === 'visitor') {
                     return (
                       <div key={msg.id} className="flex justify-end">
@@ -1113,13 +1135,29 @@ export function LiveChatWidgetView({
                               className="max-h-52 w-auto rounded-xl object-contain bg-slate-50 border border-slate-200"
                             />
                           )}
-                          {isFormLink ? (
+                          {isFormLink ? (() => {
+                            let derivedReceipt: { uidValue: string; status: 'pending' } | null = null;
+                            for (let j = msgIdx + 1; j < messages.length; j += 1) {
+                              const nextMsg = messages[j];
+                              if (nextMsg.messageType === 'form_link' && nextMsg.formSlug) break;
+                              if (nextMsg.sender === 'visitor' && typeof nextMsg.text === 'string') {
+                                const m = nextMsg.text.match(/অর্ডার\/টিকিট আইডি:\s*([A-Za-z0-9\-_]{3,80})/);
+                                if (m && m[1]) {
+                                  derivedReceipt = { uidValue: m[1].trim(), status: 'pending' };
+                                  break;
+                                }
+                              }
+                            }
+                            return (
                             <InlineChatFormCard
                               formSlug={msg.formSlug || ''}
                               fallbackTitle={msg.formTitle || 'অনলাইন ফর্ম'}
                               promptText={msg.text}
                               accentColor={accent}
                               currentUser={currentUser}
+                              sessionId={sessionId || undefined}
+                              messageId={msg.id}
+                              initialReceipt={derivedReceipt}
                               onSubmitted={async (uidValue, fTitle) => {
                                 if (!sessionId) return;
                                 resetVisitorActivity();
@@ -1158,7 +1196,8 @@ export function LiveChatWidgetView({
                                 }).catch(() => {});
                               }}
                             />
-                          ) : (
+                            );
+                          })() : (
                             <p>{msg.text}</p>
                           )}
                         </div>

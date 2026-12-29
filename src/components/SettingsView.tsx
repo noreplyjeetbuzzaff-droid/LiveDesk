@@ -1139,7 +1139,7 @@ export function SettingsView({
                   নতুন অটো রুল যোগ করুন
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  {['ডিপোজিট', 'উইথড্র', 'পাসওয়ার্ড', 'ভেরিফাই'].map((preset) => (
+                  {['উইথড্রয়াল পাসওয়ার্ড', 'ডিপোজিট', 'উইথড্র', 'পাসওয়ার্ড', 'ভেরিফাই'].map((preset) => (
                     <button
                       key={preset}
                       type="button"

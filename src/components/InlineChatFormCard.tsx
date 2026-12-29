@@ -38,13 +38,59 @@ import type {
 } from '../types/form';
 import { VerificationProgressBar } from './VerificationProgressBar';
 
+interface ChatFormReceipt {
+  uidValue: string;
+  dateTime: string;
+  message: string;
+  status: SubmissionStatus;
+}
+
 interface InlineChatFormCardProps {
   formSlug: string;
   fallbackTitle?: string;
   promptText?: string;
   accentColor?: string;
   currentUser?: { uid: string; email?: string | null } | null;
+  sessionId?: string;
+  messageId?: string;
+  initialReceipt?: Partial<ChatFormReceipt> & { uidValue: string } | null;
   onSubmitted?: (uidValue: string, formTitle: string) => void;
+}
+
+function getReceiptStorageKey(sessionId: string | undefined, messageId: string | undefined, formSlug: string): string {
+  const s = (sessionId || 'local').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64) || 'local';
+  const m = (messageId || formSlug || 'form').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64) || 'form';
+  return `ff_chat_receipt_${s}_${m}`;
+}
+
+function readStoredReceipt(storageKey: string): ChatFormReceipt | null {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ChatFormReceipt>;
+    if (!parsed || typeof parsed.uidValue !== 'string' || !parsed.uidValue.trim()) return null;
+    return {
+      uidValue: parsed.uidValue.trim(),
+      dateTime: typeof parsed.dateTime === 'string' ? parsed.dateTime : '',
+      message: typeof parsed.message === 'string' && parsed.message.trim()
+        ? parsed.message
+        : 'আপনার ফর্মটি সফলভাবে সাবমিট হয়েছে!',
+      status:
+        parsed.status === 'approved' || parsed.status === 'rejected'
+          ? parsed.status
+          : 'pending',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredReceipt(storageKey: string, receipt: ChatFormReceipt): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(receipt));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function InlineChatFormCard({
@@ -53,8 +99,12 @@ export function InlineChatFormCard({
   promptText,
   accentColor = '#6366F1',
   currentUser = null,
+  sessionId,
+  messageId,
+  initialReceipt = null,
   onSubmitted,
 }: InlineChatFormCardProps) {
+  const storageKey = getReceiptStorageKey(sessionId, messageId, formSlug);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<DynamicForm | null>(null);
   const [loadReason, setLoadReason] = useState<string>('ok');
@@ -67,16 +117,49 @@ export function InlineChatFormCard({
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
-  const [submittedReceipt, setSubmittedReceipt] = useState<{
-    uidValue: string;
-    dateTime: string;
-    message: string;
-    status: SubmissionStatus;
-  } | null>(null);
+  const [submittedReceipt, setSubmittedReceipt] = useState<ChatFormReceipt | null>(() => {
+    const stored = readStoredReceipt(storageKey);
+    if (stored) return stored;
+    if (initialReceipt && initialReceipt.uidValue) {
+      return {
+        uidValue: initialReceipt.uidValue,
+        dateTime: initialReceipt.dateTime || '',
+        message: initialReceipt.message || 'আপনার ফর্মটি সফলভাবে সাবমিট হয়েছে!',
+        status:
+          initialReceipt.status === 'approved' || initialReceipt.status === 'rejected'
+            ? initialReceipt.status
+            : 'pending',
+      };
+    }
+    return null;
+  });
   const [copiedUid, setCopiedUid] = useState(false);
   const [idempotencyKey] = useState(() => `idk_${Date.now()}_${generateSafeSlug(10)}`);
 
-  // Lightly check admin verification status every 20s while receipt is still pending
+  // Hydrate receipt if chat history finishes loading after mount (e.g., after refresh on a new device)
+  useEffect(() => {
+    if (submittedReceipt) return;
+    const stored = readStoredReceipt(storageKey);
+    if (stored) {
+      setSubmittedReceipt(stored);
+      return;
+    }
+    if (initialReceipt && initialReceipt.uidValue) {
+      const next: ChatFormReceipt = {
+        uidValue: initialReceipt.uidValue,
+        dateTime: initialReceipt.dateTime || '',
+        message: initialReceipt.message || 'আপনার ফর্মটি সফলভাবে সাবমিট হয়েছে!',
+        status:
+          initialReceipt.status === 'approved' || initialReceipt.status === 'rejected'
+            ? initialReceipt.status
+            : 'pending',
+      };
+      setSubmittedReceipt(next);
+      writeStoredReceipt(storageKey, next);
+    }
+  }, [storageKey, initialReceipt, submittedReceipt]);
+
+  // Immediately check admin verification status on mount & every 15s while receipt is still pending
   useEffect(() => {
     if (!submittedReceipt || submittedReceipt.status !== 'pending') return;
     let alive = true;
@@ -84,18 +167,24 @@ export function InlineChatFormCard({
       try {
         const info = await lookupOrderStatusByUid(submittedReceipt.uidValue);
         if (alive && info && info.status !== submittedReceipt.status) {
-          setSubmittedReceipt((prev) => (prev ? { ...prev, status: info.status } : prev));
+          setSubmittedReceipt((prev) => {
+            if (!prev) return prev;
+            const updated: ChatFormReceipt = { ...prev, status: info.status };
+            writeStoredReceipt(storageKey, updated);
+            return updated;
+          });
         }
       } catch {
         // non-fatal status check
       }
     };
-    const timer = window.setInterval(checkStatus, 20000);
+    checkStatus();
+    const timer = window.setInterval(checkStatus, 15000);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [submittedReceipt]);
+  }, [submittedReceipt?.uidValue, submittedReceipt?.status, storageKey]);
 
   const fetchUidForField = useCallback(async (targetForm: DynamicForm, field: FormField) => {
     setUidLoading((prev) => ({ ...prev, [field.id]: true }));
@@ -312,12 +401,14 @@ export function InlineChatFormCard({
         new Promise((resolve) => window.setTimeout(resolve, 8000)),
       ]);
 
-      setSubmittedReceipt({
+      const nextReceipt: ChatFormReceipt = {
         uidValue: finalUid,
         dateTime: saved.displayDateTime,
         message: form.design.successMessage || 'আপনার ফর্মটি সফলভাবে সাবমিট হয়েছে!',
         status: 'pending',
-      });
+      };
+      writeStoredReceipt(storageKey, nextReceipt);
+      setSubmittedReceipt(nextReceipt);
       if (onSubmitted) {
         onSubmitted(finalUid, form.title);
       }
